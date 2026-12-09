@@ -21,6 +21,7 @@ const baseItems: MenuItem[] = [
   { index: '/overview', label: '数据概览', icon: '▦' },
   { index: '/basic-info', label: '基本信息', icon: 'B' },
   { index: '/todo-list', label: '待办事项', icon: '✓' },
+  { index: '/day-data', label: '日数据跟进', icon: 'D' },
   { index: '/stock-data', label: '库存跟进', icon: 'K' },
   { index: '/order-data', label: '订单列表', icon: 'O' },
   { index: '/product-operation-logs', label: '商品操作日志', icon: '▤' },

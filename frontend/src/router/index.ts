@@ -31,6 +31,12 @@ const router = createRouter({
       meta: { title: '待办事项' },
     },
     {
+      path: '/day-data',
+      name: 'day-data',
+      component: () => import('@/views/DayDataView.vue'),
+      meta: { title: '日数据跟进' },
+    },
+    {
       path: '/stock-data',
       name: 'stock-data',
       component: () => import('@/views/StockDataView.vue'),

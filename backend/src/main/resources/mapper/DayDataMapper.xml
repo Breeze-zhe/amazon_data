@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.daydata.mapper.DayDataMapper">
+
+    <select id="selectLatestDay" resultType="java.time.LocalDate">
+        SELECT MAX(`count_day`) FROM `asin_day_data`
+    </select>
+
+    <select id="selectDayRecords" resultType="java.util.LinkedHashMap">
+        SELECT
+            d.`id`,
+            a.`id` AS data_id,
+            COALESCE(NULLIF(a.`name`, ''), NULLIF(d.`name`, ''), '') AS name,
+            COALESCE(a.`operation`, '') AS operation,
+            COALESCE(NULLIF(a.`asin_country`, ''), NULLIF(d.`asin_country`, ''), '') AS asin_country,
+            a.`asin`,
+            a.`country`,
+            a.`country_name`,
+            a.`link`,
+            a.`picture`,
+            d.`buy_box`,
+            d.`price`,
+            d.`deal`,
+            d.`star`,
+            d.`reviews`,
+            d.`bsr`,
+            d.`follow_sale`,
+            d.`inventory`,
+            d.`re_pull`,
+            d.`count_day`
+        FROM `amazon_data` a
+        JOIN `asin_day_data` d ON d.`data_id` = a.`id` AND d.`count_day` = #{day}
+        WHERE a.`status` = 1
+        <if test="scope != null and scope != ''">
+            AND (a.`operation` IS NULL OR TRIM(a.`operation`) = '' OR TRIM(a.`operation`) = #{scope})
+        </if>
+        <if test="operation != null and operation != ''">
+            AND TRIM(COALESCE(a.`operation`, '')) = #{operation}
+        </if>
+        ORDER BY a.`id` DESC
+    </select>
+
+    <select id="selectPreviousRecords" resultType="java.util.LinkedHashMap">
+        SELECT d.`data_id`, d.`count_day`, d.`price`, d.`star`, d.`reviews`, d.`bsr`, d.`buy_box`
+        FROM `asin_day_data` d
+        JOIN (
+            SELECT `data_id`, MAX(`count_day`) AS max_day
+            FROM `asin_day_data`
+            WHERE `count_day` &lt; #{day}
+              AND `data_id` IN
+            <foreach collection="dataIds" item="dataId" open="(" separator="," close=")">#{dataId}</foreach>
+            GROUP BY `data_id`
+        ) latest ON latest.`data_id` = d.`data_id` AND latest.`max_day` = d.`count_day`
+    </select>
+
+    <select id="selectTrend" resultType="java.util.LinkedHashMap">
+        SELECT d.`count_day`, d.`price`, d.`star`, d.`reviews`, d.`bsr`, d.`buy_box`
+        FROM `asin_day_data` d
+        JOIN `amazon_data` a ON a.`id` = d.`data_id`
+        WHERE d.`data_id` = #{dataId}
+          AND d.`count_day` BETWEEN #{start} AND #{end}
+          AND a.`status` = 1
+        ORDER BY d.`count_day` ASC
+    </select>
+
+</mapper>

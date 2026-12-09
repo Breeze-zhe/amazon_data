@@ -88,7 +88,35 @@ CREATE TABLE IF NOT EXISTS `amz_tag`
   COLLATE = utf8mb4_unicode_ci COMMENT ='标签';
 
 -- ---------------------------------------------------------------------------
--- 3. 库存跟进
+-- 3. 日数据（asin_day_data）：由外部采集任务写入，本项目只做只读展示
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `asin_day_data`
+(
+    `id`                INT          NOT NULL AUTO_INCREMENT COMMENT '自增id',
+    `data_id`           BIGINT                DEFAULT NULL COMMENT 'amazon_data.id',
+    `asin_country`      VARCHAR(50)           DEFAULT NULL COMMENT '辅助列',
+    `buy_box`           TINYINT               DEFAULT NULL COMMENT '是否有购物车(0-否，1-是)',
+    `star`              VARCHAR(10)           DEFAULT NULL COMMENT '星级',
+    `price`             VARCHAR(50)           DEFAULT NULL COMMENT '价格（根据国家）',
+    `reviews`           VARCHAR(20)           DEFAULT NULL COMMENT '评论数',
+    `bsr`               VARCHAR(10)           DEFAULT NULL COMMENT 'bsr排名',
+    `inventory`         VARCHAR(20)           DEFAULT NULL COMMENT '库存',
+    `count_day`         DATE                  DEFAULT NULL COMMENT '统计时间',
+    `name`              VARCHAR(20)           DEFAULT NULL COMMENT '产品名称',
+    `follow_label`      VARCHAR(100)          DEFAULT NULL COMMENT '跟进标签',
+    `follow_sale`       VARCHAR(20)           DEFAULT NULL COMMENT '跟卖数量',
+    `re_pull`           INT                   DEFAULT NULL COMMENT '重新拉取(0-否，1是)',
+    `pull_fail_reanson` VARCHAR(2000)         DEFAULT NULL COMMENT '拉取失败的原因',
+    `deal`              MEDIUMTEXT,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uniq_data_day` (`data_id`, `count_day`),
+    KEY `idx_day` (`count_day`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci COMMENT ='链接每天数据';
+
+-- ---------------------------------------------------------------------------
+-- 4. 库存跟进
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `stock_data`
 (

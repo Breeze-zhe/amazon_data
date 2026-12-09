@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchBasicInfo, fetchOperations } from '@/api/basic'
+import { fetchDayData } from '@/api/daydata'
 import { fetchStockData } from '@/api/stock'
 import { fetchTodoList } from '@/api/todo'
 
@@ -26,6 +27,7 @@ const loading = ref(false)
 const loaded = ref(false)
 const errorMessage = ref('')
 const stockDate = ref('')
+const dayDate = ref('')
 
 const summary = reactive<Record<string, number>>({})
 
@@ -47,6 +49,14 @@ const sections = reactive<Section[]>([
     ],
   },
   {
+    key: 'day',
+    label: '日数据风险与关注',
+    cards: [
+      { key: 'risk_count', label: '风险项', hint: '价格变化或购物车无', view: '/day-data', metric: 'risk', value: 0 },
+      { key: 'attention_count', label: '关注项', hint: '排名、星级、评论或数据缺失', view: '/day-data', metric: 'attention', value: 0 },
+    ],
+  },
+  {
     key: 'stock',
     label: '库存跟进',
     cards: [
@@ -62,15 +72,18 @@ async function loadOverview() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [basic, todo, stock] = await Promise.all([
+    const [basic, todo, day, stock] = await Promise.all([
       fetchBasicInfo({ page: 1, page_size: 1 }),
       fetchTodoList('pending'),
+      fetchDayData({ page: 1, page_size: 1, metric: 'all' }),
       fetchStockData({ page: 1, page_size: 1 }),
     ])
     Object.assign(summary, basic.summary ?? {}, {
       todo_pending: todo.total ?? 0,
+      ...(day.summary ?? {}),
       ...(stock.summary ?? {}),
     })
+    dayDate.value = day.date || ''
     stockDate.value = stock.date || ''
     sections.forEach((section) =>
       section.cards.forEach((card) => {
@@ -115,6 +128,7 @@ onMounted(() => {
       <div class="section-heading">
         <h2>{{ section.label }}</h2>
         <span v-if="section.key === 'stock' && stockDate" class="section-meta">库存日期：{{ stockDate }}</span>
+        <span v-if="section.key === 'day' && dayDate" class="section-meta">数据日期：{{ dayDate }}</span>
       </div>
       <div class="cards">
         <button
@@ -218,6 +232,10 @@ onMounted(() => {
 
 .card-todo {
   border-left-color: #d48806;
+}
+
+.card-day {
+  border-left-color: #d03050;
 }
 
 .card-stock {
