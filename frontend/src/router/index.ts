@@ -1,16 +1,121 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/products' },
+    { path: '/', redirect: '/overview' },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { title: '登录', public: true },
+    },
+    {
+      path: '/overview',
+      name: 'overview',
+      component: () => import('@/views/OverviewView.vue'),
+      meta: { title: '数据概览' },
+    },
+    {
+      path: '/basic-info',
+      name: 'basic-info',
+      component: () => import('@/views/BasicInfoView.vue'),
+      meta: { title: '基本信息' },
+    },
+    {
+      path: '/todo-list',
+      name: 'todo-list',
+      component: () => import('@/views/TodoListView.vue'),
+      meta: { title: '待办事项' },
+    },
+    {
+      path: '/stock-data',
+      name: 'stock-data',
+      component: () => import('@/views/StockDataView.vue'),
+      meta: { title: '库存跟进' },
+    },
+    {
+      path: '/order-data',
+      name: 'order-data',
+      component: () => import('@/views/OrderDataView.vue'),
+      meta: { title: '订单列表' },
+    },
+    {
+      path: '/product-operation-logs',
+      name: 'product-operation-logs',
+      component: () => import('@/views/ProductOperationLogView.vue'),
+      meta: { title: '商品操作日志' },
+    },
+    {
+      path: '/ad-activity',
+      name: 'ad-activity',
+      component: () => import('@/views/PlaceholderView.vue'),
+      meta: { title: '广告活动' },
+    },
+    {
+      path: '/operation-logs',
+      name: 'operation-logs',
+      component: () => import('@/views/PlaceholderView.vue'),
+      meta: { title: '操作日志' },
+    },
+    {
+      path: '/settings/tag-groups',
+      name: 'tag-groups',
+      component: () => import('@/views/TagGroupsView.vue'),
+      meta: { title: '标签组', permission: 'settings:write' },
+    },
+    {
+      path: '/settings/tags',
+      name: 'tags',
+      component: () => import('@/views/TagsView.vue'),
+      meta: { title: '标签', permission: 'settings:write' },
+    },
+    {
+      path: '/users',
+      name: 'users',
+      component: () => import('@/views/UserManagementView.vue'),
+      meta: { title: '用户管理', permission: 'user:manage' },
+    },
     {
       path: '/products',
       name: 'products',
       component: () => import('@/views/ProductListView.vue'),
-      meta: { title: '商品列表' },
+      meta: { title: '商品列表（示例模块）' },
     },
   ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+
+  if (to.meta.public) {
+    if (to.path === '/login' && auth.isLoggedIn) {
+      return '/overview'
+    }
+    return true
+  }
+
+  if (!auth.isLoggedIn) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  if (!auth.user) {
+    try {
+      await auth.refresh()
+    } catch {
+      auth.reset()
+      return { path: '/login', query: { redirect: to.fullPath } }
+    }
+  }
+
+  const permission = to.meta.permission as string | undefined
+  if (permission && !auth.can(permission)) {
+    ElMessage.warning('当前账号没有访问该页面的权限')
+    return '/overview'
+  }
+  return true
 })
 
 router.afterEach((to) => {

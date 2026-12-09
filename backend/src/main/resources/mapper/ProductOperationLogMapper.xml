@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.oplog.mapper.ProductOperationLogMapper">
+
+    <sql id="joins">
+        FROM `amz_product_operation_log` l
+        LEFT JOIN `amazon_data` a ON a.`asin_country` = l.`asin_country`
+        JOIN `amz_tag` t ON t.`id` = l.`tag_id`
+        JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
+    </sql>
+
+    <sql id="filters">
+        WHERE g.`group_name` = '商品操作类型'
+        <if test="scope != null and scope != ''">
+            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+        </if>
+        <if test="search != null and search != ''">
+            AND (COALESCE(a.`name`, '') LIKE CONCAT('%', #{search}, '%')
+                 OR COALESCE(a.`asin`, l.`asin`) LIKE CONCAT('%', #{search}, '%')
+                 OR COALESCE(t.`tag_name`, '') LIKE CONCAT('%', #{search}, '%')
+                 OR l.`remark` LIKE CONCAT('%', #{search}, '%'))
+        </if>
+        <if test="tagId != null">
+            AND l.`tag_id` = #{tagId}
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT l.`id`, l.`asin_country`,
+               COALESCE(a.`name`, '') AS name,
+               COALESCE(a.`picture`, '') AS picture,
+               COALESCE(a.`asin`, l.`asin`) AS asin,
+               l.`tag_id`,
+               COALESCE(t.`tag_name`, '(类型已停用)') AS operation_type,
+               COALESCE(t.`color`, '') AS operation_type_color,
+               l.`remark`, l.`operate_date`, l.`create_time`
+        <include refid="joins"/>
+        <include refid="filters"/>
+        ORDER BY l.`operate_date` DESC, l.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        <include refid="joins"/>
+        <include refid="filters"/>
+    </select>
+
+    <select id="selectTypes" resultType="java.util.LinkedHashMap">
+        SELECT t.`id`, t.`tag_name`
+        FROM `amz_tag` t
+        JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
+        WHERE g.`group_name` = '商品操作类型'
+          AND g.`status` = 1 AND t.`status` = 1
+        ORDER BY t.`sort_no`, t.`id`
+    </select>
+
+    <select id="selectProducts" resultType="java.util.LinkedHashMap">
+        SELECT `asin_country`, `asin`, `name`, `country_name`
+        FROM `amazon_data`
+        WHERE `status` = 1
+          AND `asin_country` IS NOT NULL
+          AND TRIM(`asin_country`) &lt;&gt; ''
+          <if test="scope != null and scope != ''">
+              AND TRIM(COALESCE(`operation`, '')) = #{scope}
+          </if>
+        ORDER BY `name`, `asin`, `country_name`
+    </select>
+
+    <select id="selectProduct" resultType="java.util.LinkedHashMap">
+        SELECT `id`, `asin_country`, `asin`, `name`, `operation`
+        FROM `amazon_data`
+        WHERE `asin_country` = #{asinCountry} AND `status` = 1
+        LIMIT 1
+    </select>
+
+    <select id="selectEnabledTag" resultType="java.util.LinkedHashMap">
+        SELECT t.`id`
+        FROM `amz_tag` t
+        JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
+        WHERE t.`id` = #{tagId} AND t.`status` = 1 AND g.`status` = 1
+          AND g.`group_name` = '商品操作类型'
+        LIMIT 1
+    </select>
+
+    <insert id="insert">
+        INSERT INTO `amz_product_operation_log`
+        (`asin`, `asin_country`, `tag_id`, `remark`, `product_info`, `operate_date`)
+        VALUES (#{asin}, #{asinCountry}, #{tagId}, #{remark}, #{productInfo}, #{operateDate})
+    </insert>
+
+    <update id="update">
+        UPDATE `amz_product_operation_log`
+        SET `asin` = #{asin}, `asin_country` = #{asinCountry}, `tag_id` = #{tagId},
+            `remark` = #{remark}, `product_info` = #{productInfo}, `operate_date` = #{operateDate}
+        WHERE `id` = #{id}
+    </update>
+
+    <select id="selectById" resultType="java.util.LinkedHashMap">
+        SELECT `id` FROM `amz_product_operation_log` WHERE `id` = #{id} LIMIT 1
+    </select>
+
+    <select id="selectLastInsertId" resultType="long">
+        SELECT LAST_INSERT_ID()
+    </select>
+
+</mapper>

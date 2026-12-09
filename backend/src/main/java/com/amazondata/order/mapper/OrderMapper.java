@@ -1,0 +1,60 @@
+package com.amazondata.order.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 订单列表：amz_order_asin_day 与 amazon_data 的组合查询。
+ *
+ * <p>scope 为数据权限范围：非空时只返回 amazon_data.operation 等于该值的商品订单。</p>
+ */
+@Mapper
+public interface OrderMapper {
+
+    LocalDate selectLatestOrderDay();
+
+    long countProducts(@Param("operation") String operation,
+                       @Param("asin") String asin,
+                       @Param("countryName") String countryName,
+                       @Param("scope") String scope);
+
+    List<Map<String, Object>> selectProducts(@Param("operation") String operation,
+                                             @Param("asin") String asin,
+                                             @Param("countryName") String countryName,
+                                             @Param("scope") String scope,
+                                             @Param("latestDay") LocalDate latestDay,
+                                             @Param("limit") int limit,
+                                             @Param("offset") int offset);
+
+    List<Map<String, Object>> selectDaily(@Param("keys") List<String> keys,
+                                          @Param("start") LocalDate start,
+                                          @Param("end") LocalDate end);
+
+    List<Map<String, Object>> selectOperations(@Param("keys") List<String> keys,
+                                               @Param("start") LocalDate start,
+                                               @Param("end") LocalDate end);
+
+    List<String> selectOperationFilters(@Param("scope") String scope);
+
+    List<String> selectSiteFilters();
+
+    /** 指定 ASIN+国家 中、属于当前数据范围的商品数量（用于趋势图鉴权）。 */
+    long countScopedProducts(@Param("asinCountry") String asinCountry,
+                             @Param("scope") String scope);
+
+    List<Map<String, Object>> selectHistory(@Param("asinCountry") String asinCountry,
+                                            @Param("start") LocalDate start,
+                                            @Param("end") LocalDate end);
+
+    List<String> selectKnownAsinCountries();
+
+    int deleteScope(@Param("account") String account, @Param("orderDay") LocalDate orderDay);
+
+    Integer acquireLock(@Param("name") String name, @Param("timeoutSeconds") int timeoutSeconds);
+
+    void releaseLock(@Param("name") String name);
+}

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.user.mapper.UserMapper">
+
+    <sql id="userColumns">
+        `id`, `username`, `real_name`, `status`, `remark`, `last_login_time`, `create_time`, `update_time`
+    </sql>
+
+    <sql id="searchFilter">
+        <if test="search != null and search != ''">
+            WHERE `username` LIKE CONCAT('%', #{search}, '%')
+               OR `real_name` LIKE CONCAT('%', #{search}, '%')
+               OR `remark` LIKE CONCAT('%', #{search}, '%')
+        </if>
+    </sql>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="userColumns"/>
+        FROM `amz_user`
+        <include refid="searchFilter"/>
+        ORDER BY `id` ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM `amz_user`
+        <include refid="searchFilter"/>
+    </select>
+
+    <select id="selectById" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="userColumns"/>, `password` FROM `amz_user` WHERE `id` = #{id} LIMIT 1
+    </select>
+
+    <select id="selectByUsername" resultType="java.util.LinkedHashMap">
+        SELECT `id`, `username` FROM `amz_user` WHERE `username` = #{username} LIMIT 1
+    </select>
+
+    <select id="selectRoleLinks" resultType="java.util.LinkedHashMap">
+        SELECT ur.`user_id`, r.`id` AS role_id, r.`role_name`
+        FROM `amz_user_role` ur
+        JOIN `amz_role` r ON r.`id` = ur.`role_id`
+        WHERE ur.`user_id` IN
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">#{userId}</foreach>
+        ORDER BY r.`sort_no`, r.`id`
+    </select>
+
+    <insert id="insert">
+        INSERT INTO `amz_user` (`username`, `password`, `real_name`, `status`, `remark`)
+        VALUES (#{username}, #{password}, #{realName}, #{status}, #{remark})
+    </insert>
+
+    <update id="updateBasic">
+        UPDATE `amz_user`
+        SET `real_name` = #{realName}, `status` = #{status}, `remark` = #{remark}
+        WHERE `id` = #{id}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE `amz_user` SET `password` = #{password} WHERE `id` = #{id}
+    </update>
+
+    <delete id="deleteRoles">
+        DELETE FROM `amz_user_role` WHERE `user_id` = #{userId}
+    </delete>
+
+    <insert id="insertRole">
+        INSERT INTO `amz_user_role` (`user_id`, `role_id`) VALUES (#{userId}, #{roleId})
+    </insert>
+
+    <update id="deactivate">
+        UPDATE `amz_user` SET `status` = 0 WHERE `id` = #{id}
+    </update>
+
+    <select id="countEnabledAdmins" resultType="long">
+        SELECT COUNT(DISTINCT u.`id`)
+        FROM `amz_user` u
+        JOIN `amz_user_role` ur ON ur.`user_id` = u.`id`
+        JOIN `amz_role` r ON r.`id` = ur.`role_id`
+        WHERE u.`status` = 1 AND r.`status` = 1 AND r.`role_name` = '管理员'
+    </select>
+
+    <select id="selectEnabledRoleIds" resultType="long">
+        SELECT `id` FROM `amz_role`
+        WHERE `status` = 1 AND `id` IN
+        <foreach collection="ids" item="roleId" open="(" separator="," close=")">#{roleId}</foreach>
+    </select>
+
+    <select id="selectLastInsertId" resultType="long">
+        SELECT LAST_INSERT_ID()
+    </select>
+
+</mapper>

@@ -9,26 +9,45 @@ spring:
     default: local
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: ${DB_URL:jdbc:mysql://localhost:3306/amazon_data?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/amazon?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&zeroDateTimeBehavior=convertToNull}
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2
       connection-timeout: 10000
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
     default-property-inclusion: non_null
 
 mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
+    call-setters-on-nulls: true
+    # 关闭 SqlSession 级缓存：写操作走 JdbcTemplate，避免同事务内读到旧快照
+    local-cache-scope: statement
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
   global-config:
     banner: false
     db-config:
       id-type: auto
+
+# 业务配置：Excel 同步源、订单导入互斥锁名
+amazon:
+  excel-path: ${AMAZON_EXCEL_PATH:C:\Users\Administrator\Desktop\运营链接-模板（全）.xlsx}
+  order-import-lock: amazon_data_view:order_import
+
+# 登录令牌配置：生产环境必须用 AUTH_SECRET 覆盖默认密钥
+app:
+  auth:
+    secret: ${AUTH_SECRET:amazon-data-dev-secret-change-me}
+    ttl-hours: ${AUTH_TTL_HOURS:12}
 
 springdoc:
   swagger-ui:

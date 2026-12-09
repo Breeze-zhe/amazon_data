@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.order.mapper.OrderMapper">
+
+    <sql id="productFilters">
+        a.`status` = 1
+        <if test="scope != null and scope != ''">
+            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+        </if>
+        <if test="operation != null and operation != ''">
+            AND TRIM(a.`operation`) = #{operation}
+        </if>
+        <if test="countryName != null and countryName != ''">
+            AND TRIM(a.`country_name`) = #{countryName}
+        </if>
+        <if test="asin != null and asin != ''">
+            AND a.`asin` LIKE CONCAT('%', #{asin}, '%')
+        </if>
+    </sql>
+
+    <select id="selectLatestOrderDay" resultType="java.time.LocalDate">
+        SELECT MAX(`order_day`) FROM `amz_order_asin_day`
+    </select>
+
+    <select id="countProducts" resultType="long">
+        SELECT COUNT(*) FROM `amazon_data` a
+        WHERE <include refid="productFilters"/>
+    </select>
+
+    <select id="selectProducts" resultType="java.util.LinkedHashMap">
+        SELECT a.`id`, a.`name`, a.`operation`, a.`country_name`, a.`picture`,
+               a.`asin`, a.`asin_country`, a.`link`,
+               COALESCE(latest.`quantity`, 0) AS latest_quantity
+        FROM `amazon_data` a
+        LEFT JOIN (
+            SELECT `asin_country`, SUM(`package_count`) AS quantity
+            FROM `amz_order_asin_day`
+            WHERE `order_day` = #{latestDay}
+            GROUP BY `asin_country`
+        ) latest ON latest.`asin_country` = a.`asin_country`
+        WHERE <include refid="productFilters"/>
+        ORDER BY COALESCE(latest.`quantity`, 0) DESC, a.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectDaily" resultType="java.util.LinkedHashMap">
+        SELECT `asin_country`, `order_day`, SUM(`package_count`) AS quantity
+        FROM `amz_order_asin_day`
+        WHERE `order_day` BETWEEN #{start} AND #{end}
+          AND `asin_country` IN
+        <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+        GROUP BY `asin_country`, `order_day`
+    </select>
+
+    <select id="selectOperations" resultType="java.util.LinkedHashMap">
+        SELECT l.`asin_country`, l.`operate_date`, t.`tag_name` AS operation_type, l.`remark`
+        FROM `amz_product_operation_log` l
+        JOIN `amz_tag` t ON t.`id` = l.`tag_id`
+        JOIN `amz_tag_group` g ON g.`id` = t.`group_id` AND g.`group_name` = '商品操作类型'
+        WHERE l.`operate_date` BETWEEN #{start} AND #{end}
+          AND l.`asin_country` IN
+        <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+        ORDER BY l.`operate_date`, l.`id`
+    </select>
+
+    <select id="selectOperationFilters" resultType="string">
+        SELECT DISTINCT TRIM(`operation`) AS value
+        FROM `amazon_data`
+        WHERE `status` = 1 AND `operation` IS NOT NULL AND TRIM(`operation`) &lt;&gt; ''
+        <if test="scope != null and scope != ''">
+            AND TRIM(`operation`) = #{scope}
+        </if>
+        ORDER BY value
+    </select>
+
+    <select id="selectSiteFilters" resultType="string">
+        SELECT DISTINCT TRIM(`country_name`) AS value
+        FROM `amazon_data`
+        WHERE `status` = 1 AND `country_name` IS NOT NULL AND TRIM(`country_name`) &lt;&gt; ''
+        ORDER BY value
+    </select>
+
+    <select id="countScopedProducts" resultType="long">
+        SELECT COUNT(*)
+        FROM `amazon_data`
+        WHERE `status` = 1 AND `asin_country` = #{asinCountry}
+        <if test="scope != null and scope != ''">
+            AND TRIM(COALESCE(`operation`, '')) = #{scope}
+        </if>
+    </select>
+
+    <select id="selectHistory" resultType="java.util.LinkedHashMap">
+        SELECT `order_day`, SUM(`package_count`) AS quantity
+        FROM `amz_order_asin_day`
+        WHERE `asin_country` = #{asinCountry}
+          AND `order_day` BETWEEN #{start} AND #{end}
+        GROUP BY `order_day`
+        ORDER BY `order_day`
+    </select>
+
+    <select id="selectKnownAsinCountries" resultType="string">
+        SELECT DISTINCT `asin_country` FROM `amazon_data` WHERE `asin_country` IS NOT NULL
+    </select>
+
+    <delete id="deleteScope">
+        DELETE FROM `amz_order_asin_day`
+        WHERE `account` = #{account} AND `order_day` = #{orderDay}
+    </delete>
+
+    <select id="acquireLock" resultType="integer">
+        SELECT GET_LOCK(#{name}, #{timeoutSeconds})
+    </select>
+
+    <select id="releaseLock" resultType="int">
+        SELECT RELEASE_LOCK(#{name})
+    </select>
+
+</mapper>

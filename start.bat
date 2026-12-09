@@ -59,9 +59,9 @@ goto waitloop
 
 :ready
 echo [就绪] 后端 8080 + 前端 5173 已启动，正在打开浏览器 ...
-start "" http://localhost:5173/products
+start "" http://localhost:5173/overview
 echo.
-echo 页面地址: http://localhost:5173/products
+echo 页面地址: http://localhost:5173/overview
 echo 接口文档: http://localhost:8080/swagger-ui.html
 echo 停止服务: 双击 stop.bat
 ping -n 6 127.0.0.1 >nul

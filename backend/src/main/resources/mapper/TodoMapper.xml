@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.todo.mapper.TodoMapper">
+
+    <sql id="columns">
+        `id`, `create_date`, `content`, `status`, `end_date`, `important`, `remark`
+    </sql>
+
+    <select id="selectList" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="columns"/>
+        FROM `todo_list`
+        <if test="pendingOnly">
+            WHERE COALESCE(`status`, 0) &lt;&gt; 1
+        </if>
+        ORDER BY
+            CASE WHEN COALESCE(`status`, 0) = 1 THEN 1 ELSE 0 END ASC,
+            CASE WHEN COALESCE(`status`, 0) &lt;&gt; 1 THEN COALESCE(`important`, 0) ELSE 0 END DESC,
+            CASE WHEN COALESCE(`status`, 0) &lt;&gt; 1 AND `end_date` IS NULL THEN 1 ELSE 0 END ASC,
+            `end_date` ASC,
+            `id` DESC
+    </select>
+
+    <select id="selectById" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="columns"/> FROM `todo_list` WHERE `id` = #{id} LIMIT 1
+    </select>
+
+    <insert id="insert">
+        INSERT INTO `todo_list` (`create_date`, `content`, `status`, `end_date`, `important`, `remark`)
+        VALUES (#{createDate}, #{content}, #{status}, #{endDate}, #{important}, #{remark})
+    </insert>
+
+    <update id="complete">
+        UPDATE `todo_list` SET `status` = 1 WHERE `id` = #{id}
+    </update>
+
+    <select id="selectLastInsertId" resultType="long">
+        SELECT LAST_INSERT_ID()
+    </select>
+
+</mapper>

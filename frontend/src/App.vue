@@ -1,20 +1,91 @@
 <script setup lang="ts">
-import { RouterView, useRoute } from 'vue-router'
+import { computed } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+
+interface MenuItem {
+  index: string
+  label: string
+  icon?: string
+  permission?: string
+}
+
+const isLoginPage = computed(() => route.path === '/login')
+
+const baseItems: MenuItem[] = [
+  { index: '/overview', label: '数据概览', icon: '▦' },
+  { index: '/basic-info', label: '基本信息', icon: 'B' },
+  { index: '/todo-list', label: '待办事项', icon: '✓' },
+  { index: '/stock-data', label: '库存跟进', icon: 'K' },
+  { index: '/order-data', label: '订单列表', icon: 'O' },
+  { index: '/product-operation-logs', label: '商品操作日志', icon: '▤' },
+  { index: '/ad-activity', label: '广告活动', icon: 'A' },
+  { index: '/operation-logs', label: '操作日志', icon: '◷' },
+]
+
+const settingItems: MenuItem[] = [
+  { index: '/settings/tag-groups', label: '标签组', permission: 'settings:write' },
+  { index: '/settings/tags', label: '标签', permission: 'settings:write' },
+  { index: '/users', label: '用户管理', permission: 'user:manage' },
+]
+
+const visibleSettingItems = computed(() =>
+  settingItems.filter((item) => !item.permission || auth.can(item.permission)),
+)
+
+const activeMenu = computed(() => route.path)
+
+const settingsOpen = computed(() => route.path.startsWith('/settings') || route.path === '/users')
+
+async function handleLogout() {
+  await auth.logout()
+  ElMessage.success('已退出登录')
+  await router.replace('/login')
+}
 </script>
 
 <template>
-  <el-container class="layout">
-    <el-aside width="220px" class="aside">
-      <div class="brand">Amazon Data</div>
-      <el-menu :default-active="route.path" router class="menu">
-        <el-menu-item index="/products">商品列表</el-menu-item>
+  <template v-if="isLoginPage">
+    <RouterView />
+  </template>
+  <el-container v-else class="layout">
+    <el-aside width="216px" class="aside">
+      <div class="brand">
+        <span class="brand-mark">AMZ</span>
+        <span class="brand-text">Amazon Data</span>
+      </div>
+      <el-menu :default-active="activeMenu" router class="menu" :default-openeds="settingsOpen ? ['settings'] : []">
+        <el-menu-item v-for="item in baseItems" :key="item.index" :index="item.index">
+          <span class="menu-icon">{{ item.icon }}</span>
+          <span>{{ item.label }}</span>
+        </el-menu-item>
+        <el-sub-menu v-if="visibleSettingItems.length" index="settings">
+          <template #title>
+            <span class="menu-icon">⚙</span>
+            <span>基础设置</span>
+          </template>
+          <el-menu-item v-for="item in visibleSettingItems" :key="item.index" :index="item.index">
+            <span>{{ item.label }}</span>
+          </el-menu-item>
+        </el-sub-menu>
       </el-menu>
     </el-aside>
     <el-container>
       <el-header class="header">
         <span class="header-title">{{ route.meta.title ?? '工作台' }}</span>
+        <div class="header-user">
+          <el-tag v-if="auth.dataScopeRestricted" size="small" type="warning" effect="plain">
+            数据范围：{{ auth.dataScopeOperation }}
+          </el-tag>
+          <span class="user-name">{{ auth.displayName }}</span>
+          <el-tag v-for="role in auth.roleNames" :key="role" size="small" type="info" effect="plain">{{ role }}</el-tag>
+          <el-button link type="primary" @click="handleLogout">退出登录</el-button>
+        </div>
       </el-header>
       <el-main class="main">
         <RouterView />
@@ -39,12 +110,29 @@ const route = useRoute()
   height: 60px;
   display: flex;
   align-items: center;
-  padding: 0 20px;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  color: #fff;
+  gap: 10px;
+  padding: 0 18px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 24px;
+  border-radius: 5px;
+  background: #2f6fed;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.brand-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
 }
 
 .menu {
@@ -56,9 +144,20 @@ const route = useRoute()
   --el-menu-active-color: #fff;
 }
 
+.menu-icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  margin-right: 8px;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
 .header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   background: #fff;
   border-bottom: 1px solid #ebeef5;
 }
@@ -69,8 +168,22 @@ const route = useRoute()
   color: #303133;
 }
 
+.header-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #606266;
+}
+
+.user-name {
+  font-weight: 500;
+  color: #303133;
+}
+
 .main {
   background: #f5f7fa;
-  padding: 20px;
+  padding: 16px;
+  overflow: auto;
 }
 </style>

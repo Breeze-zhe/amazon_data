@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.settings.mapper.TagSettingsMapper">
+
+    <sql id="groupSearch">
+        <if test="search != null and search != ''">
+            WHERE CAST(`group_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+               OR CAST(`remark` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+        </if>
+    </sql>
+
+    <select id="selectGroups" resultType="java.util.LinkedHashMap">
+        SELECT `id`, `group_name`, `sort_no`, `status`, `remark`, `create_time`, `updated_time`
+        FROM `amz_tag_group`
+        <include refid="groupSearch"/>
+        ORDER BY `id` ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countGroups" resultType="long">
+        SELECT COUNT(*) FROM `amz_tag_group`
+        <include refid="groupSearch"/>
+    </select>
+
+    <select id="selectGroupById" resultType="java.util.LinkedHashMap">
+        SELECT `id`, `group_name`, `sort_no`, `status`, `remark`
+        FROM `amz_tag_group` WHERE `id` = #{id} LIMIT 1
+    </select>
+
+    <insert id="insertGroup">
+        INSERT INTO `amz_tag_group` (`group_name`, `sort_no`, `status`, `remark`)
+        VALUES (#{groupName}, #{sortNo}, #{status}, #{remark})
+    </insert>
+
+    <update id="updateGroup">
+        UPDATE `amz_tag_group`
+        SET `group_name` = #{groupName}, `sort_no` = #{sortNo}, `status` = #{status}, `remark` = #{remark}
+        WHERE `id` = #{id}
+    </update>
+
+    <update id="deactivateGroup">
+        UPDATE `amz_tag_group` SET `status` = 0 WHERE `id` = #{id}
+    </update>
+
+    <sql id="tagSearch">
+        <if test="search != null and search != ''">
+            WHERE CAST(t.`tag_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+               OR CAST(g.`group_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+               OR CAST(t.`remark` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+               OR CAST(t.`color` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+        </if>
+    </sql>
+
+    <select id="selectTags" resultType="java.util.LinkedHashMap">
+        SELECT t.`id`, t.`group_id`, g.`group_name`, t.`tag_name`, t.`color`, t.`sort_no`,
+               t.`status`, t.`remark`, t.`create_time`, t.`update_time`
+        FROM `amz_tag` t
+        LEFT JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
+        <include refid="tagSearch"/>
+        ORDER BY t.`id` ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countTags" resultType="long">
+        SELECT COUNT(*)
+        FROM `amz_tag` t
+        LEFT JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
+        <include refid="tagSearch"/>
+    </select>
+
+    <select id="selectTagById" resultType="java.util.LinkedHashMap">
+        SELECT t.`id`, t.`group_id`, t.`tag_name`, t.`color`, t.`sort_no`, t.`status`, t.`remark`
+        FROM `amz_tag` t WHERE t.`id` = #{id} LIMIT 1
+    </select>
+
+    <insert id="insertTag">
+        INSERT INTO `amz_tag` (`group_id`, `tag_name`, `color`, `sort_no`, `status`, `remark`)
+        VALUES (#{groupId}, #{tagName}, #{color}, #{sortNo}, #{status}, #{remark})
+    </insert>
+
+    <update id="updateTag">
+        UPDATE `amz_tag`
+        SET `group_id` = #{groupId}, `tag_name` = #{tagName}, `color` = #{color},
+            `sort_no` = #{sortNo}, `status` = #{status}, `remark` = #{remark}
+        WHERE `id` = #{id}
+    </update>
+
+    <update id="deactivateTag">
+        UPDATE `amz_tag` SET `status` = 0 WHERE `id` = #{id}
+    </update>
+
+    <select id="selectLastInsertId" resultType="long">
+        SELECT LAST_INSERT_ID()
+    </select>
+
+</mapper>

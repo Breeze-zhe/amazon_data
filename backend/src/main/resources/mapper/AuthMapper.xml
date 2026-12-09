@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.auth.mapper.AuthMapper">
+
+    <sql id="userColumns">
+        `id`, `username`, `password`, `real_name`, `status`, `remark`, `last_login_time`, `create_time`
+    </sql>
+
+    <select id="selectUserByUsername" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="userColumns"/> FROM `amz_user` WHERE `username` = #{username} LIMIT 1
+    </select>
+
+    <select id="selectUserById" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="userColumns"/> FROM `amz_user` WHERE `id` = #{id} LIMIT 1
+    </select>
+
+    <select id="selectRolesByUserId" resultType="java.util.LinkedHashMap">
+        SELECT r.`id`, r.`role_name`, r.`sort_no`
+        FROM `amz_role` r
+        JOIN `amz_user_role` ur ON ur.`role_id` = r.`id`
+        WHERE ur.`user_id` = #{userId} AND r.`status` = 1
+        ORDER BY r.`sort_no`, r.`id`
+    </select>
+
+    <select id="selectRoles" resultType="java.util.LinkedHashMap">
+        SELECT `id`, `role_name`, `sort_no`, `status`, `remark`
+        FROM `amz_role`
+        ORDER BY `sort_no`, `id`
+    </select>
+
+    <update id="updateLastLogin">
+        UPDATE `amz_user` SET `last_login_time` = NOW() WHERE `id` = #{id}
+    </update>
+
+</mapper>

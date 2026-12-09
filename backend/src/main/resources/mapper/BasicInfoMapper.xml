@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.basic.mapper.BasicInfoMapper">
+
+    <sql id="recordColumns">
+        a.`id`, a.`name`, a.`operation`, a.`picture`, a.`asin`, a.`seller_sku`, a.`country`,
+        a.`country_name`, a.`product_status`, a.`inventory_status`, a.`ad_status`, a.`promotion_status`,
+        a.`title`, a.`point`, a.`senior_a`, a.`group`, a.`select_date`, a.`obsolete_date`,
+        a.`status`, a.`remark`, a.`deal`, a.`deal_date`, a.`deal_end_date`, a.`asin_country`,
+        a.`link`, a.`stock_remark`
+    </sql>
+
+    <sql id="searchFilter">
+        AND (
+        LOWER(CAST(a.`name` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`operation` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`asin` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`seller_sku` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`country` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`country_name` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`group` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`remark` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`link` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`title` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`point` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`senior_a` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`deal` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`deal_date` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`deal_end_date` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR LOWER(CAST(a.`stock_remark` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+        OR EXISTS (SELECT 1 FROM `amz_tag` st JOIN `amz_tag_group` sg ON sg.`id` = st.`group_id`
+                   WHERE st.`id` = a.`product_status` AND sg.`group_name` = '产品状态'
+                     AND LOWER(CAST(st.`tag_name` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%'))
+        OR EXISTS (SELECT 1 FROM `amz_tag` st JOIN `amz_tag_group` sg ON sg.`id` = st.`group_id`
+                   WHERE st.`id` = a.`inventory_status` AND sg.`group_name` = '库存状态'
+                     AND LOWER(CAST(st.`tag_name` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%'))
+        OR EXISTS (SELECT 1 FROM `amz_tag` st JOIN `amz_tag_group` sg ON sg.`id` = st.`group_id`
+                   WHERE st.`id` = a.`ad_status` AND sg.`group_name` = '广告状态'
+                     AND LOWER(CAST(st.`tag_name` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%'))
+        OR EXISTS (SELECT 1 FROM `amz_tag` st JOIN `amz_tag_group` sg ON sg.`id` = st.`group_id`
+                   WHERE st.`id` = a.`promotion_status` AND sg.`group_name` = '促销状态'
+                     AND LOWER(CAST(st.`tag_name` AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%'))
+        )
+    </sql>
+
+    <sql id="metricFilter">
+        <choose>
+            <when test="metric == 'senior_a_missing'">
+                AND TRIM(COALESCE(a.`senior_a`, '')) = '无'
+            </when>
+            <when test="metric == 'deal_active'">
+                AND TRIM(COALESCE(a.`deal`, '')) IN ('是', '开启', '已开启')
+            </when>
+            <when test="metric == 'title_unmodified'">
+                AND TRIM(COALESCE(a.`title`, '')) = '未修改'
+            </when>
+        </choose>
+    </sql>
+
+    <sql id="filters">
+        WHERE a.`status` = 1
+        <if test="scope != null and scope != ''">
+            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+        </if>
+        <if test="search != null and search != ''">
+            <include refid="searchFilter"/>
+        </if>
+        <if test="operation != null and operation != ''">
+            AND TRIM(COALESCE(a.`operation`, '')) = #{operation}
+        </if>
+        <include refid="metricFilter"/>
+    </sql>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="recordColumns"/>
+        FROM `amazon_data` a
+        <include refid="filters"/>
+        ORDER BY a.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM `amazon_data` a
+        <include refid="filters"/>
+    </select>
+
+    <select id="selectSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            SUM(CASE WHEN a.`status` = 1 AND TRIM(COALESCE(a.`senior_a`, '')) = '无' THEN 1 ELSE 0 END) AS senior_a_missing,
+            SUM(CASE WHEN a.`status` = 1 AND TRIM(COALESCE(a.`deal`, '')) IN ('是', '开启', '已开启') THEN 1 ELSE 0 END) AS deal_active,
+            SUM(CASE WHEN a.`status` = 1 AND TRIM(COALESCE(a.`title`, '')) = '未修改' THEN 1 ELSE 0 END) AS title_unmodified
+        FROM `amazon_data` a
+        <if test="scope != null and scope != ''">
+            WHERE TRIM(COALESCE(a.`operation`, '')) = #{scope}
+        </if>
+    </select>
+
+    <select id="selectOperations" resultType="string">
+        SELECT DISTINCT TRIM(`operation`) AS operation
+        FROM `amazon_data`
+        WHERE `status` = 1
+          AND `operation` IS NOT NULL
+          AND TRIM(`operation`) &lt;&gt; ''
+          <if test="scope != null and scope != ''">
+              AND TRIM(`operation`) = #{scope}
+          </if>
+        ORDER BY operation
+    </select>
+
+    <select id="selectById" resultType="java.util.LinkedHashMap">
+        SELECT a.* FROM `amazon_data` a WHERE a.`id` = #{id} LIMIT 1
+    </select>
+
+    <select id="selectStatusTags" resultType="java.util.LinkedHashMap">
+        SELECT g.`group_name`, g.`status` AS group_status,
+               t.`id`, t.`tag_name`, t.`color`, t.`status` AS tag_status
+        FROM `amz_tag_group` g
+        LEFT JOIN `amz_tag` t ON t.`group_id` = g.`id`
+        WHERE g.`group_name` IN ('产品状态', '库存状态', '广告状态', '促销状态')
+        ORDER BY g.`sort_no`, g.`id`, t.`sort_no`, t.`id`
+    </select>
+
+    <select id="selectTagsByIds" resultType="java.util.LinkedHashMap">
+        SELECT t.`id`, t.`status` AS tag_status, g.`group_name`, g.`status` AS group_status
+        FROM `amz_tag` t
+        JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
+        WHERE t.`id` IN
+        <foreach collection="ids" item="tagId" open="(" separator="," close=")">#{tagId}</foreach>
+    </select>
+
+    <select id="selectAll" resultType="java.util.LinkedHashMap">
+        SELECT * FROM `amazon_data`
+    </select>
+
+    <select id="selectTableColumns" resultType="java.util.LinkedHashMap">
+        SELECT COLUMN_NAME AS column_name, EXTRA AS extra
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = #{table}
+        ORDER BY ORDINAL_POSITION
+    </select>
+
+</mapper>

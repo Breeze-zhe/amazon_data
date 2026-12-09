@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.stock.mapper.StockDataMapper">
+
+    <sql id="latestDate">
+        (SELECT MAX(s_latest.`stock_date`) FROM `stock_data` s_latest
+         JOIN `amazon_data` a_latest ON a_latest.`id` = s_latest.`data_id`
+         WHERE a_latest.`status` = 1)
+    </sql>
+
+    <sql id="latestCondition">
+        s.`stock_date` = <include refid="latestDate"/>
+    </sql>
+
+    <sql id="metricFilter">
+        <choose>
+            <when test="metric == 'pending_order'">
+                AND COALESCE(s.`pending_order`, 0) &gt; 0
+            </when>
+            <when test="metric == 'adjustment_amount'">
+                AND COALESCE(s.`adjustment_amount`, 0) &gt; 0
+            </when>
+            <when test="metric == 'overdue_reassignment'">
+                AND COALESCE(s.`overdue_reassignment`, 0) &gt; 0
+            </when>
+            <when test="metric == 'stocking_method'">
+                AND TRIM(COALESCE(s.`stocking_method`, '')) &lt;&gt; ''
+            </when>
+        </choose>
+    </sql>
+
+    <sql id="filters">
+        a.`status` = 1
+        <if test="scope != null and scope != ''">
+            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+        </if>
+        AND <include refid="latestCondition"/>
+        <if test="search != null and search != ''">
+            AND (
+            LOWER(CAST(COALESCE(a.`name`, '') AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+            OR LOWER(CAST(COALESCE(a.`asin`, '') AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+            OR LOWER(CAST(COALESCE(s.`seller_sku`, a.`seller_sku`, '') AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+            OR LOWER(CAST(COALESCE(a.`country_name`, '') AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+            OR LOWER(CAST(COALESCE(a.`group`, '') AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+            OR LOWER(CAST(COALESCE(s.`stocking_method`, '') AS CHAR)) LIKE CONCAT('%', LOWER(#{search}), '%')
+            )
+        </if>
+        <include refid="metricFilter"/>
+    </sql>
+
+    <sql id="listColumns">
+        s.`id` AS stock_id,
+        s.`data_id`,
+        COALESCE(a.`name`, '') AS name,
+        COALESCE(a.`picture`, '') AS picture,
+        COALESCE(a.`asin`, '') AS asin,
+        COALESCE(a.`link`, '') AS link,
+        COALESCE(s.`seller_sku`, a.`seller_sku`, '') AS seller_sku,
+        COALESCE(a.`country_name`, '') AS country_name,
+        COALESCE(a.`group`, '') AS `group`,
+        s.`stock_date`,
+        s.`available_inventory`,
+        s.`in_transit`,
+        s.`pending_order`,
+        s.`adjustment_amount`,
+        s.`overdue_reassignment`,
+        s.`stocking_method`,
+        s.`sea_quantity`,
+        s.`air_quantity`
+    </sql>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="listColumns"/>
+        FROM `stock_data` s
+        JOIN `amazon_data` a ON a.`id` = s.`data_id`
+        WHERE <include refid="filters"/>
+        ORDER BY s.`stock_date` DESC, s.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        FROM `stock_data` s
+        JOIN `amazon_data` a ON a.`id` = s.`data_id`
+        WHERE <include refid="filters"/>
+    </select>
+
+    <select id="selectSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            SUM(CASE WHEN COALESCE(s.`pending_order`, 0) &gt; 0 THEN 1 ELSE 0 END) AS pending_order,
+            SUM(CASE WHEN COALESCE(s.`adjustment_amount`, 0) &gt; 0 THEN 1 ELSE 0 END) AS adjustment_amount,
+            SUM(CASE WHEN COALESCE(s.`overdue_reassignment`, 0) &gt; 0 THEN 1 ELSE 0 END) AS overdue_reassignment,
+            SUM(CASE WHEN TRIM(COALESCE(s.`stocking_method`, '')) &lt;&gt; '' THEN 1 ELSE 0 END) AS stocking_method
+        FROM `stock_data` s
+        JOIN `amazon_data` a ON a.`id` = s.`data_id`
+        WHERE a.`status` = 1 AND <include refid="latestCondition"/>
+          <if test="scope != null and scope != ''">
+              AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+          </if>
+    </select>
+
+    <select id="selectLatestDate" resultType="string">
+        SELECT <include refid="latestDate"/>
+    </select>
+
+    <select id="selectHistory" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="listColumns"/>
+        FROM `stock_data` s
+        JOIN `amazon_data` a ON a.`id` = s.`data_id`
+        WHERE a.`status` = 1
+          AND COALESCE(s.`seller_sku`, a.`seller_sku`, '') = #{sellerSku}
+          <if test="scope != null and scope != ''">
+              AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+          </if>
+        ORDER BY s.`stock_date` DESC, s.`id` DESC
+    </select>
+
+    <select id="selectProductsBySkus" resultType="java.util.LinkedHashMap">
+        SELECT `id`, `seller_sku`
+        FROM `amazon_data`
+        WHERE `status` = 1
+          AND `seller_sku` IN
+        <foreach collection="skus" item="sku" open="(" separator="," close=")">#{sku}</foreach>
+    </select>
+
+    <select id="selectTableColumns" resultType="java.util.LinkedHashMap">
+        SELECT COLUMN_NAME AS column_name, EXTRA AS extra
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = #{table}
+        ORDER BY ORDINAL_POSITION
+    </select>
+
+</mapper>

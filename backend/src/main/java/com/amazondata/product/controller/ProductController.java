@@ -1,5 +1,7 @@
 package com.amazondata.product.controller;
 
+import com.amazondata.auth.Permissions;
+import com.amazondata.auth.RequirePermission;
 import com.amazondata.common.PageResult;
 import com.amazondata.common.Result;
 import com.amazondata.product.dto.ProductQuery;
@@ -44,18 +46,21 @@ public class ProductController {
     }
 
     @Operation(summary = "新建商品")
+    @RequirePermission(Permissions.BUSINESS_WRITE)
     @PostMapping
     public Result<Product> create(@Valid @RequestBody ProductUpsertRequest request) {
         return Result.ok(productService.create(request));
     }
 
     @Operation(summary = "更新商品")
+    @RequirePermission(Permissions.BUSINESS_WRITE)
     @PutMapping("/{id}")
     public Result<Product> update(@PathVariable Long id, @Valid @RequestBody ProductUpsertRequest request) {
         return Result.ok(productService.update(id, request));
     }
 
     @Operation(summary = "删除商品")
+    @RequirePermission(Permissions.BUSINESS_WRITE)
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         productService.delete(id);
