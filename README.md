@@ -69,7 +69,7 @@ mysql -u root -p < db/schema.sql
 | 表 | 用途 |
 | --- | --- |
 | `amazon_data` | 产品链接主表（基本信息） |
-| `amz_tag_group` / `amz_tag` | 标签组 / 标签 |
+| `amz_tag_group` / `amz_tag` | 标签组 / 标签（`amz_tag.operation` 记录所属运营） |
 | `stock_data` | 备货跟进 |
 | `todo_list` | 待办事项 |
 | `amz_order_asin_day` | 订单（按账号 + ASIN+国家 + 下单日唯一） |
@@ -80,6 +80,14 @@ mysql -u root -p < db/schema.sql
 | `amz_product` | 商品列表示例模块 |
 
 > 所有业务表统一使用 `utf8mb4_unicode_ci`，避免与 `amazon_data` 关联查询时出现 collation 冲突。
+
+### 既有库升级
+
+如果库是旧的（`amz_tag` 还没有 `operation` 列），执行一次迁移脚本即可，脚本可重复执行：
+
+```bash
+mysql -u root -p amazon < db/migrations/20261209_tag_operation.sql
+```
 
 ## 快速启动
 
@@ -124,19 +132,30 @@ UPDATE amz_user SET password = SHA2('新密码', 256) WHERE username = 'admin';
 
 登录与权限完全基于 `amz_user` / `amz_role` / `amz_user_role` 三张表：用户的启用状态、角色变更每次请求都会实时读取，停用账号或调整角色后下一次请求立即生效。
 
-| 角色 | 浏览只读 | 业务数据写入 | 基础设置 | 用户管理 |
-| --- | :---: | :---: | :---: | :---: |
-| 管理员 | ✅ | ✅ | ✅ | ✅ |
-| 运营 | ✅ | ✅ | ❌ | ❌ |
-| 只读 | ✅ | ❌ | ❌ | ❌ |
+| 角色 | 浏览只读 | 业务数据写入 | 标签组 | 标签 | 用户管理 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| 管理员 | ✅ | ✅ | ✅ | ✅（全部标签） | ✅ |
+| 运营 | ✅ | ✅ | ❌ | ✅（新增、只能改/停用自己建的） | ❌ |
+| 只读 | ✅ | ❌ | ❌ | ❌ | ❌ |
 
 权限点与角色名的映射在代码里维护（`com.amazondata.auth.Permissions`），便于后续扩展：
 
 | 权限点 | 覆盖操作 |
 | --- | --- |
 | `business:write` | 基本信息编辑与 Excel 同步、待办新增/完成、库存导入、订单导入、商品操作日志、商品示例模块写入 |
-| `settings:write` | 标签组 / 标签 的新增、编辑、停用 |
+| `settings:read` | 标签组下拉（运营建标签时需要选组） |
+| `settings:write` | 标签组的新增、编辑、停用 |
+| `tag:write` | 标签的新增、编辑、停用 |
 | `user:manage` | 用户管理全部接口 |
+
+### 标签归属
+
+`amz_tag` 增加 `operation` 列（所属运营）：
+
+- **新增标签时**：运营账号自动把本人 `username` 写进 `operation`；管理员与只读账号写空。
+- **空值 = 全局标签**，所有账号都能看到；运营只能编辑/停用 `operation` 等于自己用户名的标签，尝试改全局或他人的标签返回 `code=403`。
+- **查询可见性**：运营看到的标签列表 = 全部全局标签 + 自己的标签；管理员看到全部。
+- 标签下拉（基本信息四个状态标签组、商品操作日志的类型选项）同样按此范围过滤。
 
 ### 数据权限（按运营隔离）
 
@@ -145,7 +164,7 @@ UPDATE amz_user SET password = SHA2('新密码', 256) WHERE username = 'admin';
 | 角色 | 数据范围 |
 | --- | --- |
 | 管理员 | 全部数据 |
-| 运营 | 仅 `amazon_data.operation` 等于其登录用户名（`amz_user.username`）的数据 |
+| 运营 | `amazon_data.operation` 为空（全局）+ 等于其登录用户名（`amz_user.username`）的数据 |
 | 只读 | 全部数据（只读） |
 
 - **运营账号的用户名必须与 `operation` 字段一致**（例如运营「未央」的账号用户名就是「未央」，用户名允许中文，2-64 位）。

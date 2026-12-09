@@ -5,7 +5,7 @@
     <sql id="productFilters">
         a.`status` = 1
         <if test="scope != null and scope != ''">
-            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+            AND (a.`operation` IS NULL OR TRIM(a.`operation`) = '' OR TRIM(a.`operation`) = #{scope})
         </if>
         <if test="operation != null and operation != ''">
             AND TRIM(a.`operation`) = #{operation}
@@ -85,7 +85,7 @@
         FROM `amazon_data`
         WHERE `status` = 1 AND `asin_country` = #{asinCountry}
         <if test="scope != null and scope != ''">
-            AND TRIM(COALESCE(`operation`, '')) = #{scope}
+            AND (`operation` IS NULL OR TRIM(`operation`) = '' OR TRIM(`operation`) = #{scope})
         </if>
     </select>
 

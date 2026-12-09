@@ -74,12 +74,14 @@ CREATE TABLE IF NOT EXISTS `amz_tag`
     `color`       VARCHAR(50)  NOT NULL DEFAULT '#4C7CF3' COMMENT '标签颜色，RGB(r,g,b) 或 #RRGGBB',
     `sort_no`     INT          NOT NULL DEFAULT 100,
     `status`      TINYINT      NOT NULL DEFAULT 1 COMMENT '1=启用 0=停用（只停用，不删除）',
+    `operation`   VARCHAR(64)           DEFAULT NULL COMMENT '所属运营（登录用户名），空=全局标签',
     `remark`      VARCHAR(255)          DEFAULT NULL,
     `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_group_tag_name` (`group_id`, `tag_name`),
     KEY `idx_group` (`group_id`, `status`, `sort_no`),
+    KEY `idx_tag_operation` (`operation`),
     CONSTRAINT `fk_tag_group` FOREIGN KEY (`group_id`) REFERENCES `amz_tag_group` (`id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4

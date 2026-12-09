@@ -22,7 +22,6 @@ import java.util.Map;
 @Tag(name = "基础设置", description = "标签组与标签的配置（停用为逻辑删除，不物理删除）")
 @RestController
 @RequestMapping("/api/settings")
-@RequirePermission(Permissions.SETTINGS_WRITE)
 public class TagSettingsController {
 
     private final TagSettingsService service;
@@ -32,6 +31,7 @@ public class TagSettingsController {
     }
 
     @Operation(summary = "标签组分页")
+    @RequirePermission(Permissions.SETTINGS_READ)
     @GetMapping("/tag-groups")
     public Result<SettingsPage> groups(@RequestParam(defaultValue = "1") int page,
                                        @RequestParam(name = "page_size", defaultValue = "50") int pageSize,
@@ -40,12 +40,14 @@ public class TagSettingsController {
     }
 
     @Operation(summary = "新增标签组")
+    @RequirePermission(Permissions.SETTINGS_WRITE)
     @PostMapping("/tag-groups")
     public Result<Map<String, Object>> createGroup(@RequestBody Map<String, Object> payload) {
         return Result.ok(Map.of("id", service.createGroup(payload)));
     }
 
     @Operation(summary = "更新标签组")
+    @RequirePermission(Permissions.SETTINGS_WRITE)
     @PatchMapping("/tag-groups/{id}")
     public Result<Void> updateGroup(@PathVariable long id, @RequestBody Map<String, Object> payload) {
         service.updateGroup(id, payload);
@@ -53,6 +55,7 @@ public class TagSettingsController {
     }
 
     @Operation(summary = "停用标签组")
+    @RequirePermission(Permissions.SETTINGS_WRITE)
     @DeleteMapping("/tag-groups/{id}")
     public Result<Map<String, Object>> deactivateGroup(@PathVariable long id) {
         service.deactivateGroup(id);
@@ -60,6 +63,7 @@ public class TagSettingsController {
     }
 
     @Operation(summary = "标签分页")
+    @RequirePermission(Permissions.TAG_WRITE)
     @GetMapping("/tags")
     public Result<SettingsPage> tags(@RequestParam(defaultValue = "1") int page,
                                      @RequestParam(name = "page_size", defaultValue = "50") int pageSize,
@@ -68,12 +72,14 @@ public class TagSettingsController {
     }
 
     @Operation(summary = "新增标签")
+    @RequirePermission(Permissions.TAG_WRITE)
     @PostMapping("/tags")
     public Result<Map<String, Object>> createTag(@RequestBody Map<String, Object> payload) {
         return Result.ok(Map.of("id", service.createTag(payload)));
     }
 
     @Operation(summary = "更新标签")
+    @RequirePermission(Permissions.TAG_WRITE)
     @PatchMapping("/tags/{id}")
     public Result<Void> updateTag(@PathVariable long id, @RequestBody Map<String, Object> payload) {
         service.updateTag(id, payload);
@@ -81,6 +87,7 @@ public class TagSettingsController {
     }
 
     @Operation(summary = "停用标签")
+    @RequirePermission(Permissions.TAG_WRITE)
     @DeleteMapping("/tags/{id}")
     public Result<Map<String, Object>> deactivateTag(@PathVariable long id) {
         service.deactivateTag(id);

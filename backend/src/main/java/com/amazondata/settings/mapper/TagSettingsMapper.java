@@ -8,6 +8,8 @@ import java.util.Map;
 
 /**
  * 标签组 / 标签的配置表读写。
+ *
+ * <p>scope 为数据权限范围：非空时标签只返回 operation 为空（全局）或等于该值的记录。</p>
  */
 @Mapper
 public interface TagSettingsMapper {
@@ -34,10 +36,11 @@ public interface TagSettingsMapper {
     int deactivateGroup(@Param("id") long id);
 
     List<Map<String, Object>> selectTags(@Param("search") String search,
+                                         @Param("scope") String scope,
                                          @Param("limit") int limit,
                                          @Param("offset") int offset);
 
-    long countTags(@Param("search") String search);
+    long countTags(@Param("search") String search, @Param("scope") String scope);
 
     Map<String, Object> selectTagById(@Param("id") long id);
 
@@ -46,6 +49,7 @@ public interface TagSettingsMapper {
                   @Param("color") String color,
                   @Param("sortNo") int sortNo,
                   @Param("status") int status,
+                  @Param("operation") String operation,
                   @Param("remark") String remark);
 
     int updateTag(@Param("id") long id,

@@ -44,7 +44,7 @@ public class ProductOperationLogServiceImpl implements ProductOperationLogServic
 
     @Override
     public OperationOptions options() {
-        List<Map<String, Object>> types = mapper.selectTypes().stream()
+        List<Map<String, Object>> types = mapper.selectTypes(CurrentUser.operationScope()).stream()
                 .map(RowValues::serializeRow)
                 .toList();
         List<Map<String, Object>> products = mapper.selectProducts(CurrentUser.operationScope()).stream()
@@ -105,10 +105,11 @@ public class ProductOperationLogServiceImpl implements ProductOperationLogServic
             throw BizException.badRequest("商品不存在或已停用");
         }
         String scope = CurrentUser.operationScope();
-        if (scope != null && !scope.equals(RowValues.text(product.get("operation")))) {
+        if (scope != null && !scope.equals(RowValues.text(product.get("operation")))
+                && !RowValues.text(product.get("operation")).isEmpty()) {
             throw BizException.forbidden("没有该产品的数据权限");
         }
-        if (mapper.selectEnabledTag(tagId) == null) {
+        if (mapper.selectEnabledTag(tagId, scope) == null) {
             throw BizException.badRequest("所选操作类型不存在或已停用");
         }
         String productInfo = "{\"asin_country\":\"" + asinCountry.replace("\"", "\\\"") + "\"}";

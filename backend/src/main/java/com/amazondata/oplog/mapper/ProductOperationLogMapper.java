@@ -25,13 +25,13 @@ public interface ProductOperationLogMapper {
                @Param("tagId") Long tagId,
                @Param("scope") String scope);
 
-    List<Map<String, Object>> selectTypes();
+    List<Map<String, Object>> selectTypes(@Param("scope") String scope);
 
     List<Map<String, Object>> selectProducts(@Param("scope") String scope);
 
     Map<String, Object> selectProduct(@Param("asinCountry") String asinCountry);
 
-    Map<String, Object> selectEnabledTag(@Param("tagId") long tagId);
+    Map<String, Object> selectEnabledTag(@Param("tagId") long tagId, @Param("scope") String scope);
 
     int insert(@Param("asin") String asin,
                @Param("asinCountry") String asinCountry,

@@ -70,7 +70,7 @@ const router = createRouter({
       path: '/settings/tags',
       name: 'tags',
       component: () => import('@/views/TagsView.vue'),
-      meta: { title: '标签', permission: 'settings:write' },
+      meta: { title: '标签', permission: 'tag:write' },
     },
     {
       path: '/users',

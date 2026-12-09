@@ -8,7 +8,10 @@ import {
   fetchTags,
   updateTag,
 } from '@/api/settings'
+import { useAuthStore } from '@/stores/auth'
 import type { Row } from '@/types/business'
+
+const auth = useAuthStore()
 
 const rows = ref<Row[]>([])
 const total = ref(0)
@@ -48,6 +51,14 @@ function rgbToHex(value: unknown): string {
 function hexToRgb(hex: string) {
   const normalized = /^#[0-9a-f]{6}$/i.test(hex) ? hex : '#147d92'
   return `RGB(${parseInt(normalized.slice(1, 3), 16)},${parseInt(normalized.slice(3, 5), 16)},${parseInt(normalized.slice(5, 7), 16)})`
+}
+
+function canEdit(row: Row) {
+  // 管理员/只读不受数据范围限制（只读没有 tag:write 权限，根本进不来）
+  if (!auth.dataScopeRestricted) return true
+  const operation = String(row.operation ?? '').trim()
+  // 运营：只能改/停用自己创建的标签，全局标签（operation 为空）只读
+  return Boolean(operation) && operation === auth.user?.username
 }
 
 async function loadTags() {
@@ -177,6 +188,9 @@ onMounted(loadTags)
             </span>
           </template>
         </el-table-column>
+        <el-table-column label="所属运营" width="120">
+          <template #default="{ row }">{{ String(row.operation ?? '').trim() || '—' }}</template>
+        </el-table-column>
         <el-table-column prop="sort_no" label="排序" width="90" />
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
@@ -189,10 +203,13 @@ onMounted(loadTags)
           <template #default="{ row }">{{ String(row.remark ?? '').trim() || '—' }}</template>
         </el-table-column>
         <el-table-column prop="create_time" label="创建时间" width="170" />
-        <el-table-column label="操作" width="140" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openForm(row)">编辑</el-button>
-            <el-button link type="danger" :disabled="Number(row.status) === 0" @click="deactivate(row)">停用</el-button>
+            <template v-if="canEdit(row)">
+              <el-button link type="primary" @click="openForm(row)">编辑</el-button>
+              <el-button link type="danger" :disabled="Number(row.status) === 0" @click="deactivate(row)">停用</el-button>
+            </template>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <template #empty>暂无数据</template>

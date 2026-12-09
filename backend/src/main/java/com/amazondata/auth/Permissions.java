@@ -16,8 +16,14 @@ public final class Permissions {
     /** 业务数据写入：基本信息编辑、待办、库存导入、订单导入、商品操作日志 */
     public static final String BUSINESS_WRITE = "business:write";
 
-    /** 基础设置写入：标签组、标签 */
+    /** 基础设置读取：标签组下拉等，运营也需要（建标签时选组） */
+    public static final String SETTINGS_READ = "settings:read";
+
+    /** 基础设置写入：标签组、标签的增改停用 */
     public static final String SETTINGS_WRITE = "settings:write";
+
+    /** 标签维护：运营可新增自己的标签，管理员管理全部 */
+    public static final String TAG_WRITE = "tag:write";
 
     /** 用户管理：账号与角色分配 */
     public static final String USER_MANAGE = "user:manage";
@@ -27,8 +33,8 @@ public final class Permissions {
     public static final String ROLE_READONLY = "只读";
 
     private static final Map<String, Set<String>> BY_ROLE = Map.of(
-            ROLE_ADMIN, Set.of(BUSINESS_WRITE, SETTINGS_WRITE, USER_MANAGE),
-            ROLE_OPERATOR, Set.of(BUSINESS_WRITE),
+            ROLE_ADMIN, Set.of(BUSINESS_WRITE, SETTINGS_READ, SETTINGS_WRITE, TAG_WRITE, USER_MANAGE),
+            ROLE_OPERATOR, Set.of(BUSINESS_WRITE, SETTINGS_READ, TAG_WRITE),
             ROLE_READONLY, Set.of()
     );
 

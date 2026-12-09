@@ -88,7 +88,7 @@ public class BasicInfoServiceImpl implements BasicInfoService {
         Map<String, String> groupNameToField = new LinkedHashMap<>();
         TAG_FIELDS.forEach((field, groupName) -> groupNameToField.put(groupName, field));
 
-        for (Map<String, Object> record : mapper.selectStatusTags()) {
+        for (Map<String, Object> record : mapper.selectStatusTags(CurrentUser.operationScope())) {
             String field = groupNameToField.get(RowValues.text(record.get("group_name")));
             if (field == null) {
                 continue;
@@ -150,6 +150,11 @@ public class BasicInfoServiceImpl implements BasicInfoService {
             Map<String, Object> tag = tags.get(tagId);
             if (tag == null || !entry.getValue().equals(RowValues.text(tag.get("group_name")))) {
                 throw BizException.badRequest(field + " 必须引用「" + entry.getValue() + "」分组下的标签");
+            }
+            String tagOperation = RowValues.text(tag.get("operation"));
+            String scope = CurrentUser.operationScope();
+            if (scope != null && !tagOperation.isEmpty() && !scope.equals(tagOperation)) {
+                throw BizException.forbidden(field + " 引用了其他运营的标签");
             }
             boolean unchanged = current.get(field) != null
                     && RowValues.intValue(current.get(field), -1) == tagId;

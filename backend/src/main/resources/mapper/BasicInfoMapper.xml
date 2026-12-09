@@ -60,7 +60,7 @@
     <sql id="filters">
         WHERE a.`status` = 1
         <if test="scope != null and scope != ''">
-            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+            AND (a.`operation` IS NULL OR TRIM(a.`operation`) = '' OR TRIM(a.`operation`) = #{scope})
         </if>
         <if test="search != null and search != ''">
             <include refid="searchFilter"/>
@@ -91,7 +91,7 @@
             SUM(CASE WHEN a.`status` = 1 AND TRIM(COALESCE(a.`title`, '')) = '未修改' THEN 1 ELSE 0 END) AS title_unmodified
         FROM `amazon_data` a
         <if test="scope != null and scope != ''">
-            WHERE TRIM(COALESCE(a.`operation`, '')) = #{scope}
+            WHERE (a.`operation` IS NULL OR TRIM(a.`operation`) = '' OR TRIM(a.`operation`) = #{scope})
         </if>
     </select>
 
@@ -117,11 +117,14 @@
         FROM `amz_tag_group` g
         LEFT JOIN `amz_tag` t ON t.`group_id` = g.`id`
         WHERE g.`group_name` IN ('产品状态', '库存状态', '广告状态', '促销状态')
+          <if test="scope != null and scope != ''">
+              AND (t.`operation` IS NULL OR TRIM(t.`operation`) = '' OR TRIM(t.`operation`) = #{scope})
+          </if>
         ORDER BY g.`sort_no`, g.`id`, t.`sort_no`, t.`id`
     </select>
 
     <select id="selectTagsByIds" resultType="java.util.LinkedHashMap">
-        SELECT t.`id`, t.`status` AS tag_status, g.`group_name`, g.`status` AS group_status
+        SELECT t.`id`, t.`status` AS tag_status, t.`operation`, g.`group_name`, g.`status` AS group_status
         FROM `amz_tag` t
         JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
         WHERE t.`id` IN

@@ -12,7 +12,7 @@
     <sql id="filters">
         WHERE g.`group_name` = '商品操作类型'
         <if test="scope != null and scope != ''">
-            AND TRIM(COALESCE(a.`operation`, '')) = #{scope}
+            AND a.`id` IS NOT NULL AND (a.`operation` IS NULL OR TRIM(a.`operation`) = '' OR TRIM(a.`operation`) = #{scope})
         </if>
         <if test="search != null and search != ''">
             AND (COALESCE(a.`name`, '') LIKE CONCAT('%', #{search}, '%')
@@ -52,6 +52,9 @@
         JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
         WHERE g.`group_name` = '商品操作类型'
           AND g.`status` = 1 AND t.`status` = 1
+          <if test="scope != null and scope != ''">
+              AND (t.`operation` IS NULL OR TRIM(t.`operation`) = '' OR TRIM(t.`operation`) = #{scope})
+          </if>
         ORDER BY t.`sort_no`, t.`id`
     </select>
 
@@ -62,7 +65,7 @@
           AND `asin_country` IS NOT NULL
           AND TRIM(`asin_country`) &lt;&gt; ''
           <if test="scope != null and scope != ''">
-              AND TRIM(COALESCE(`operation`, '')) = #{scope}
+              AND (`operation` IS NULL OR TRIM(`operation`) = '' OR TRIM(`operation`) = #{scope})
           </if>
         ORDER BY `name`, `asin`, `country_name`
     </select>
@@ -80,6 +83,9 @@
         JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
         WHERE t.`id` = #{tagId} AND t.`status` = 1 AND g.`status` = 1
           AND g.`group_name` = '商品操作类型'
+          <if test="scope != null and scope != ''">
+              AND (t.`operation` IS NULL OR TRIM(t.`operation`) = '' OR TRIM(t.`operation`) = #{scope})
+          </if>
         LIMIT 1
     </select>
 

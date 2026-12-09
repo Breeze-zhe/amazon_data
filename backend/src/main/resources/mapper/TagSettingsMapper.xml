@@ -43,17 +43,22 @@
     </update>
 
     <sql id="tagSearch">
-        <if test="search != null and search != ''">
-            WHERE CAST(t.`tag_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
-               OR CAST(g.`group_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
-               OR CAST(t.`remark` AS CHAR) LIKE CONCAT('%', #{search}, '%')
-               OR CAST(t.`color` AS CHAR) LIKE CONCAT('%', #{search}, '%')
-        </if>
+        <where>
+            <if test="scope != null and scope != ''">
+                (t.`operation` IS NULL OR TRIM(t.`operation`) = '' OR TRIM(t.`operation`) = #{scope})
+            </if>
+            <if test="search != null and search != ''">
+                AND (CAST(t.`tag_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+                OR CAST(g.`group_name` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+                OR CAST(t.`remark` AS CHAR) LIKE CONCAT('%', #{search}, '%')
+                OR CAST(t.`color` AS CHAR) LIKE CONCAT('%', #{search}, '%'))
+            </if>
+        </where>
     </sql>
 
     <select id="selectTags" resultType="java.util.LinkedHashMap">
         SELECT t.`id`, t.`group_id`, g.`group_name`, t.`tag_name`, t.`color`, t.`sort_no`,
-               t.`status`, t.`remark`, t.`create_time`, t.`update_time`
+               t.`status`, t.`operation`, t.`remark`, t.`create_time`, t.`update_time`
         FROM `amz_tag` t
         LEFT JOIN `amz_tag_group` g ON g.`id` = t.`group_id`
         <include refid="tagSearch"/>
@@ -69,13 +74,14 @@
     </select>
 
     <select id="selectTagById" resultType="java.util.LinkedHashMap">
-        SELECT t.`id`, t.`group_id`, t.`tag_name`, t.`color`, t.`sort_no`, t.`status`, t.`remark`
+        SELECT t.`id`, t.`group_id`, t.`tag_name`, t.`color`, t.`sort_no`, t.`status`,
+               t.`operation`, t.`remark`
         FROM `amz_tag` t WHERE t.`id` = #{id} LIMIT 1
     </select>
 
     <insert id="insertTag">
-        INSERT INTO `amz_tag` (`group_id`, `tag_name`, `color`, `sort_no`, `status`, `remark`)
-        VALUES (#{groupId}, #{tagName}, #{color}, #{sortNo}, #{status}, #{remark})
+        INSERT INTO `amz_tag` (`group_id`, `tag_name`, `color`, `sort_no`, `status`, `operation`, `remark`)
+        VALUES (#{groupId}, #{tagName}, #{color}, #{sortNo}, #{status}, #{operation}, #{remark})
     </insert>
 
     <update id="updateTag">

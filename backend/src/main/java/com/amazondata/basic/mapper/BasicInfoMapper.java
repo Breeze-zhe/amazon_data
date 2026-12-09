@@ -33,7 +33,7 @@ public interface BasicInfoMapper {
 
     Map<String, Object> selectById(@Param("id") long id);
 
-    List<Map<String, Object>> selectStatusTags();
+    List<Map<String, Object>> selectStatusTags(@Param("scope") String scope);
 
     List<Map<String, Object>> selectTagsByIds(@Param("ids") List<Integer> ids);
 

@@ -30,7 +30,7 @@ const baseItems: MenuItem[] = [
 
 const settingItems: MenuItem[] = [
   { index: '/settings/tag-groups', label: '标签组', permission: 'settings:write' },
-  { index: '/settings/tags', label: '标签', permission: 'settings:write' },
+  { index: '/settings/tags', label: '标签', permission: 'tag:write' },
   { index: '/users', label: '用户管理', permission: 'user:manage' },
 ]
 

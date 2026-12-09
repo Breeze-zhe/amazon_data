@@ -1,5 +1,6 @@
 package com.amazondata.settings.service.impl;
 
+import com.amazondata.auth.CurrentUser;
 import com.amazondata.common.BizException;
 import com.amazondata.common.RowValues;
 import com.amazondata.settings.dto.SettingsPage;
@@ -46,10 +47,11 @@ public class TagSettingsServiceImpl implements TagSettingsService {
         int current = Math.max(page, 1);
         int size = Math.min(Math.max(pageSize, 1), 200);
         String keyword = search == null ? "" : search.trim();
-        long total = mapper.countTags(keyword);
+        String scope = CurrentUser.operationScope();
+        long total = mapper.countTags(keyword, scope);
         List<Map<String, Object>> rows = total == 0
                 ? List.of()
-                : mapper.selectTags(keyword, size, (current - 1) * size).stream()
+                : mapper.selectTags(keyword, scope, size, (current - 1) * size).stream()
                         .map(RowValues::serializeRow)
                         .toList();
         return new SettingsPage(rows, total, current, size, Math.max((total + size - 1) / size, 1));
@@ -98,7 +100,7 @@ public class TagSettingsServiceImpl implements TagSettingsService {
         }
         try {
             mapper.insertTag(values.groupId(), values.tagName(), values.color(), values.sortNo(),
-                    values.status(), values.remark());
+                    values.status(), CurrentUser.operationScope(), values.remark());
         } catch (DuplicateKeyException ex) {
             throw BizException.conflict("该标签组中已存在同名标签");
         }
@@ -109,6 +111,7 @@ public class TagSettingsServiceImpl implements TagSettingsService {
     @Transactional(rollbackFor = Exception.class)
     public void updateTag(long id, Map<String, Object> payload) {
         TagPayload values = parseTag(payload);
+        ensureEditable(id);
         if (mapper.selectGroupById(values.groupId()) == null) {
             throw BizException.badRequest("所选标签组不存在");
         }
@@ -125,9 +128,25 @@ public class TagSettingsServiceImpl implements TagSettingsService {
 
     @Override
     public void deactivateTag(long id) {
+        ensureEditable(id);
         int affected = mapper.deactivateTag(id);
         if (affected == 0 && mapper.selectTagById(id) == null) {
             throw BizException.notFound("标签不存在");
+        }
+    }
+
+    /** 运营只能维护自己创建的标签；管理员/只读（后者无 tag:write 权限）不受限。 */
+    private void ensureEditable(long id) {
+        String scope = CurrentUser.operationScope();
+        if (scope == null) {
+            return;
+        }
+        Map<String, Object> record = mapper.selectTagById(id);
+        if (record == null) {
+            throw BizException.notFound("标签不存在");
+        }
+        if (!scope.equals(RowValues.text(record.get("operation")))) {
+            throw BizException.forbidden("只能维护自己创建的标签");
         }
     }
 
