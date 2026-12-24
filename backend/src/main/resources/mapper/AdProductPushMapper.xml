@@ -3,6 +3,10 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.amazondata.adpush.mapper.AdProductPushMapper">
 
+    <!-- ============================================================ -->
+    <!-- 广告组原始粒度（保留兼容）                                     -->
+    <!-- ============================================================ -->
+
     <sql id="filters">
         <if test="statDate != null and statDate != ''">
             AND p.`stat_date` = #{statDate}
@@ -14,6 +18,7 @@
             AND (
                 p.`ad_group_name` LIKE CONCAT('%', #{search}, '%')
                 OR p.`campaign_name` LIKE CONCAT('%', #{search}, '%')
+                OR p.`portfolio_name` LIKE CONCAT('%', #{search}, '%')
                 OR p.`ad_sku` LIKE CONCAT('%', #{search}, '%')
                 OR p.`ad_asin` LIKE CONCAT('%', #{search}, '%')
                 OR p.`account_short` LIKE CONCAT('%', #{search}, '%')
@@ -33,6 +38,7 @@
             p.`id`             AS id,
             p.`stat_date`      AS statDate,
             p.`account_short`  AS accountShort,
+            p.`portfolio_name` AS portfolioName,
             p.`currency`       AS currency,
             p.`campaign_name`  AS campaignName,
             p.`ad_group_name`  AS adGroupName,
@@ -89,5 +95,206 @@
         WHERE `stat_date` = #{statDate}
           AND `account_short` = #{account}
     </delete>
+
+    <!-- ============================================================ -->
+    <!-- 产品（基本链接）维度广告看板                                  -->
+    <!-- ============================================================ -->
+
+    <!--
+      基本信息表按 asin + 国家/地区 去重（澳大利亚/澳州 统一为 澳洲），
+      保证一个 ASIN + 国家 只对应一条基本链接，关联广告表不会放大行数。
+    -->
+    <sql id="basicJoin">
+        JOIN (
+            SELECT
+                `asin`,
+                CASE WHEN `country_name` IN ('澳大利亚', '澳州') THEN '澳洲' ELSE `country_name` END AS `country`,
+                MAX(`name`) AS `name`,
+                MAX(`seller_sku`) AS `seller_sku`,
+                MAX(`operation`) AS `operation`
+            FROM `amazon_data`
+            WHERE `asin` IS NOT NULL AND `asin` &lt;&gt; ''
+            GROUP BY `asin`,
+                     CASE WHEN `country_name` IN ('澳大利亚', '澳州') THEN '澳洲' ELSE `country_name` END
+        ) b ON b.`asin` = p.`ad_asin` AND b.`country` = p.`country`
+    </sql>
+
+    <!-- 数据权限：运营只看基本信息表 operation 属于自己或未分配（全局）的产品 -->
+    <sql id="scopeFilter">
+        <if test="scope != null and scope != ''">
+            AND (b.`operation` IS NULL OR TRIM(b.`operation`) = '' OR TRIM(b.`operation`) = #{scope})
+        </if>
+    </sql>
+
+    <!--
+      周期起始日：源表数据日期取文件名中的导出日期（每周六开始的一周，导出日
+      为周期开始日 + 9 天，例如 0BC-20261027.xlsx 对应 2026-10-18 ~ 10-24），
+      因此周期起始日 = stat_date - 9 天；日期筛选换算到 stat_date 以复用索引。
+    -->
+    <sql id="dashBaseFilters">
+        <if test="start != null and start != ''">
+            AND p.`stat_date` &gt;= DATE_ADD(#{start}, INTERVAL 9 DAY)
+        </if>
+        <if test="end != null and end != ''">
+            AND p.`stat_date` &lt;= DATE_ADD(#{end}, INTERVAL 9 DAY)
+        </if>
+        <if test="currency != null and currency != ''">
+            AND p.`currency` = #{currency}
+        </if>
+        <if test="portfolio != null and portfolio != ''">
+            AND p.`portfolio_name` = #{portfolio}
+        </if>
+        <include refid="scopeFilter"/>
+    </sql>
+
+    <sql id="dashSearch">
+        <if test="search != null and search != ''">
+            AND (
+                p.`ad_asin` LIKE CONCAT('%', #{search}, '%')
+                OR CONCAT(p.`ad_asin`, p.`country`) LIKE CONCAT('%', #{search}, '%')
+                OR b.`name` LIKE CONCAT('%', #{search}, '%')
+                OR b.`seller_sku` LIKE CONCAT('%', #{search}, '%')
+                OR p.`ad_sku` LIKE CONCAT('%', #{search}, '%')
+            )
+        </if>
+    </sql>
+
+    <select id="selectMetaRange" resultType="java.util.LinkedHashMap">
+        SELECT
+            DATE_FORMAT(MIN(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY)), '%Y-%m-%d') AS minPeriod,
+            DATE_FORMAT(MAX(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY)), '%Y-%m-%d') AS maxPeriod
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+        <include refid="scopeFilter"/>
+    </select>
+
+    <select id="selectMetaCurrencies" resultType="string">
+        SELECT DISTINCT p.`currency`
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+          AND p.`currency` IS NOT NULL AND p.`currency` &lt;&gt; ''
+        <include refid="scopeFilter"/>
+        ORDER BY p.`currency`
+    </select>
+
+    <select id="selectMetaPortfolios" resultType="string">
+        SELECT DISTINCT p.`portfolio_name`
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+          AND p.`portfolio_name` IS NOT NULL AND p.`portfolio_name` &lt;&gt; ''
+        <include refid="scopeFilter"/>
+        ORDER BY p.`portfolio_name`
+    </select>
+
+    <select id="selectDashboardSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            COUNT(DISTINCT p.`ad_asin`, p.`country`, p.`currency`) AS productCount,
+            COALESCE(SUM(p.`impressions`), 0) AS impressions,
+            COALESCE(SUM(p.`clicks`), 0) AS clicks,
+            COALESCE(SUM(p.`spend`), 0) AS spend,
+            COALESCE(SUM(p.`sales_7d`), 0) AS sales7d,
+            COALESCE(SUM(p.`units_7d`), 0) AS units7d
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+        <include refid="dashBaseFilters"/>
+        <include refid="dashSearch"/>
+    </select>
+
+    <select id="countProducts" resultType="long">
+        SELECT COUNT(*)
+        FROM (
+            SELECT 1
+            FROM `amz_ad_product_push` p
+            <include refid="basicJoin"/>
+            WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+            <include refid="dashBaseFilters"/>
+            <include refid="dashSearch"/>
+            GROUP BY p.`ad_asin`, p.`country`, p.`currency`
+        ) t
+    </select>
+
+    <select id="selectProductRows" resultType="java.util.LinkedHashMap">
+        SELECT
+            p.`ad_asin`             AS asin,
+            p.`country`             AS country,
+            COALESCE(b.`name`, '')  AS productName,
+            COALESCE(b.`seller_sku`, '') AS sellerSku,
+            p.`currency`            AS currency,
+            COALESCE(SUM(p.`impressions`), 0) AS impressions,
+            COALESCE(SUM(p.`clicks`), 0) AS clicks,
+            COALESCE(SUM(p.`spend`), 0) AS spend,
+            COALESCE(SUM(p.`sales_7d`), 0) AS sales7d,
+            COALESCE(SUM(p.`units_7d`), 0) AS units7d
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+        <include refid="dashBaseFilters"/>
+        <include refid="dashSearch"/>
+        GROUP BY p.`ad_asin`, p.`country`, p.`currency`, b.`name`, b.`seller_sku`
+        ORDER BY SUM(p.`spend`) DESC, p.`ad_asin` ASC, p.`country` ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectTrend" resultType="java.util.LinkedHashMap">
+        SELECT
+            <choose>
+                <when test="mode == 'month'">
+                    DATE_FORMAT(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY), '%Y-%m') AS period
+                </when>
+                <otherwise>
+                    DATE_FORMAT(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY), '%Y-%m-%d') AS period
+                </otherwise>
+            </choose>,
+            COALESCE(SUM(p.`impressions`), 0) AS impressions,
+            COALESCE(SUM(p.`clicks`), 0) AS clicks,
+            COALESCE(SUM(p.`spend`), 0) AS spend,
+            COALESCE(SUM(p.`sales_7d`), 0) AS sales7d,
+            COALESCE(SUM(p.`units_7d`), 0) AS units7d
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
+        <include refid="dashBaseFilters"/>
+        <include refid="dashSearch"/>
+        GROUP BY period
+        ORDER BY period ASC
+    </select>
+
+    <select id="countAdGroups" resultType="long">
+        SELECT COUNT(*)
+        FROM (
+            SELECT 1
+            FROM `amz_ad_product_push` p
+            <include refid="basicJoin"/>
+            WHERE p.`ad_asin` = #{asin}
+              AND p.`country` = #{country}
+            <include refid="dashBaseFilters"/>
+            GROUP BY p.`portfolio_name`, p.`campaign_name`, p.`ad_group_name`, p.`currency`
+        ) t
+    </select>
+
+    <select id="selectAdGroups" resultType="java.util.LinkedHashMap">
+        SELECT
+            COALESCE(p.`portfolio_name`, '') AS portfolioName,
+            COALESCE(p.`campaign_name`, '') AS campaignName,
+            p.`ad_group_name` AS adGroupName,
+            p.`currency` AS currency,
+            COALESCE(SUM(p.`impressions`), 0) AS impressions,
+            COALESCE(SUM(p.`clicks`), 0) AS clicks,
+            COALESCE(SUM(p.`spend`), 0) AS spend,
+            COALESCE(SUM(p.`sales_7d`), 0) AS sales7d,
+            COALESCE(SUM(p.`units_7d`), 0) AS units7d
+        FROM `amz_ad_product_push` p
+        <include refid="basicJoin"/>
+        WHERE p.`ad_asin` = #{asin}
+          AND p.`country` = #{country}
+        <include refid="dashBaseFilters"/>
+        GROUP BY p.`portfolio_name`, p.`campaign_name`, p.`ad_group_name`, p.`currency`
+        ORDER BY SUM(p.`spend`) DESC, p.`ad_group_name` ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
 
 </mapper>

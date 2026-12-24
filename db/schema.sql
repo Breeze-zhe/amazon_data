@@ -470,6 +470,7 @@ CREATE TABLE IF NOT EXISTS `amz_ad_product_push`
     `id`            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键id',
     `stat_date`     DATE          NOT NULL COMMENT '数据日期，取导入文件名中的日期（0BC-20261027.xlsx → 2026-10-27）',
     `account_short` VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '账号简称，取导入文件名前缀（0BC-20261027.xlsx → 0BC）',
+    `portfolio_name` VARCHAR(255) DEFAULT NULL COMMENT '广告组合名称（商品推广表-广告组合名称，组内取众数）',
     `currency`      VARCHAR(16)   DEFAULT NULL COMMENT '货币（商品推广表-货币）',
     `campaign_name` VARCHAR(255)  DEFAULT NULL COMMENT '广告活动名称（商品推广表-广告活动名称，组内取众数）',
     `ad_group_name` VARCHAR(255)  NOT NULL COMMENT '广告组名称（商品推广表-广告组名称，导入分组键）',
@@ -492,6 +493,7 @@ CREATE TABLE IF NOT EXISTS `amz_ad_product_push`
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_ad_push_date_account_group` (`stat_date`, `account_short`, `ad_group_name`),
     KEY `idx_ad_push_campaign` (`campaign_name`),
+    KEY `idx_ad_push_portfolio` (`portfolio_name`),
     KEY `idx_ad_push_sku` (`ad_sku`),
     KEY `idx_ad_push_country` (`country`),
     KEY `idx_ad_push_date` (`stat_date`)

@@ -1,9 +1,13 @@
 package com.amazondata.adpush.service.impl;
 
+import com.amazondata.adpush.dto.AdGroupPage;
+import com.amazondata.adpush.dto.AdMonitorDashboard;
+import com.amazondata.adpush.dto.AdMonitorMeta;
 import com.amazondata.adpush.dto.AdPushImportResult;
 import com.amazondata.adpush.dto.AdPushPage;
 import com.amazondata.adpush.mapper.AdProductPushMapper;
 import com.amazondata.adpush.service.AdProductPushService;
+import com.amazondata.auth.CurrentUser;
 import com.amazondata.common.BizException;
 import com.amazondata.common.DynamicSql;
 import com.amazondata.common.ExcelSupport;
@@ -41,7 +45,7 @@ import java.util.regex.Pattern;
  *       账号简称取文件名前缀（0BC）；</li>
  *   <li>按「数据日期 + 账号简称 + 广告组名称」分组：展示量 / 点击量 / 花费 /
  *       7天总销售额 / 7天总销售量 求和，单次点击成本 (CPC) 取组内有点击记录的平均值；</li>
- *   <li>货币 / 广告活动名称 / 国家/地区 / 广告SKU / 广告ASIN 取组内出现次数最多的值；</li>
+ *   <li>货币 / 广告组合名称 / 广告活动名称 / 国家/地区 / 广告SKU / 广告ASIN 取组内出现次数最多的值；</li>
  *   <li>每个分组保存一条；同一「数据日期 + 账号」重复导入时先删后插（覆盖），历史日期保留。</li>
  * </ol>
  * </p>
@@ -53,6 +57,7 @@ public class AdProductPushServiceImpl implements AdProductPushService {
 
     /** 表头（归一化后）常量：normalizeHeader 会去掉空格、括号、# 等符号。 */
     private static final String H_AD_GROUP = ExcelSupport.normalizeHeader("广告组名称");
+    private static final String H_PORTFOLIO = ExcelSupport.normalizeHeader("广告组合名称");
     private static final String H_CURRENCY = ExcelSupport.normalizeHeader("货币");
     private static final String H_CAMPAIGN = ExcelSupport.normalizeHeader("广告活动名称");
     private static final String H_COUNTRY = ExcelSupport.normalizeHeader("国家/地区");
@@ -97,6 +102,81 @@ public class AdProductPushServiceImpl implements AdProductPushService {
 
         return new AdPushPage(rows, summary == null ? Map.of() : summary, filters,
                 total, current, size, Math.max((total + size - 1) / size, 1));
+    }
+
+    @Override
+    public AdMonitorMeta meta() {
+        String scope = CurrentUser.operationScope();
+        Map<String, Object> range = mapper.selectMetaRange(scope);
+        String minPeriod = range == null ? "" : RowValues.text(range.get("minPeriod"));
+        String maxPeriod = range == null ? "" : RowValues.text(range.get("maxPeriod"));
+        List<String> currencies = mapper.selectMetaCurrencies(scope);
+        List<String> portfolios = mapper.selectMetaPortfolios(scope);
+        // 默认优先澳元（与页面示例一致），无数据时返回空串
+        String defaultCurrency = currencies.contains("AUD")
+                ? "AUD"
+                : (currencies.isEmpty() ? "" : currencies.get(0));
+        return new AdMonitorMeta(minPeriod, maxPeriod, currencies, portfolios, defaultCurrency);
+    }
+
+    @Override
+    public AdMonitorDashboard dashboard(String mode, String start, String end, String currency,
+                                        String portfolio, String search, int page, int pageSize) {
+        int current = Math.max(page, 1);
+        int size = Math.min(Math.max(pageSize, 1), 200);
+        String modeValue = "month".equalsIgnoreCase(trim(mode)) ? "month" : "week";
+        String startValue = trim(start);
+        String endValue = trim(end);
+        String currencyValue = trim(currency);
+        String portfolioValue = trim(portfolio);
+        String keyword = trim(search);
+        // 数据权限：运营角色按基本信息表 amazon_data.operation 过滤，管理员/只读不限制
+        String scope = CurrentUser.operationScope();
+
+        long total = mapper.countProducts(startValue, endValue, currencyValue, portfolioValue, keyword, scope);
+        List<Map<String, Object>> rows = total == 0
+                ? List.of()
+                : mapper.selectProductRows(startValue, endValue, currencyValue, portfolioValue, keyword, scope,
+                                size, (current - 1) * size).stream()
+                        .map(RowValues::serializeRow)
+                        .toList();
+        Map<String, Object> summary = mapper.selectDashboardSummary(
+                startValue, endValue, currencyValue, portfolioValue, keyword, scope);
+        List<Map<String, Object>> trend = mapper.selectTrend(
+                        modeValue, startValue, endValue, currencyValue, portfolioValue, keyword, scope).stream()
+                .map(RowValues::serializeRow)
+                .toList();
+
+        return new AdMonitorDashboard(summary == null ? Map.of() : summary, trend, rows,
+                total, current, size, Math.max((total + size - 1) / size, 1));
+    }
+
+    @Override
+    public AdGroupPage adGroups(String asin, String country, String start, String end, String currency,
+                                String portfolio, int page, int pageSize) {
+        int current = Math.max(page, 1);
+        int size = Math.min(Math.max(pageSize, 1), 200);
+        String asinValue = trim(asin);
+        String countryValue = trim(country);
+        String startValue = trim(start);
+        String endValue = trim(end);
+        String currencyValue = trim(currency);
+        String portfolioValue = trim(portfolio);
+        String scope = CurrentUser.operationScope();
+
+        long total = mapper.countAdGroups(asinValue, countryValue, startValue, endValue,
+                currencyValue, portfolioValue, scope);
+        List<Map<String, Object>> rows = total == 0
+                ? List.of()
+                : mapper.selectAdGroups(asinValue, countryValue, startValue, endValue,
+                                currencyValue, portfolioValue, scope, size, (current - 1) * size).stream()
+                        .map(RowValues::serializeRow)
+                        .toList();
+        return new AdGroupPage(rows, total, current, size, Math.max((total + size - 1) / size, 1));
+    }
+
+    private static String trim(String value) {
+        return value == null ? "" : value.trim();
     }
 
     @Override
@@ -217,7 +297,7 @@ public class AdProductPushServiceImpl implements AdProductPushService {
             }
             List<String> missing = new ArrayList<>();
             for (String[] header : new String[][]{
-                    {"广告活动名称", H_CAMPAIGN}, {"货币", H_CURRENCY}, {"国家/地区", H_COUNTRY},
+                    {"广告组合名称", H_PORTFOLIO}, {"广告活动名称", H_CAMPAIGN}, {"货币", H_CURRENCY}, {"国家/地区", H_COUNTRY},
                     {"广告SKU", H_AD_SKU}, {"广告ASIN", H_AD_ASIN}, {"展示量", H_IMPRESSIONS},
                     {"点击量", H_CLICKS}, {"单次点击成本 (CPC)", H_CPC}, {"花费", H_SPEND},
                     {"7天总销售额", H_SALES_7D}, {"7天总销售量(#)", H_UNITS_7D}}) {
@@ -246,6 +326,7 @@ public class AdProductPushServiceImpl implements AdProductPushService {
                         ignored -> new GroupAgg(statDate, account, adGroup, fileName));
 
                 agg.addMode("currency", truncate(cellText(row, index.get(H_CURRENCY)), 16));
+                agg.addMode("portfolioName", truncate(cellText(row, index.get(H_PORTFOLIO)), 255));
                 agg.addMode("campaignName", truncate(cellText(row, index.get(H_CAMPAIGN)), 255));
                 agg.addMode("country", truncate(cellText(row, index.get(H_COUNTRY)), 64));
                 agg.addMode("adSku", truncate(cellText(row, index.get(H_AD_SKU)), 500));
@@ -397,6 +478,7 @@ public class AdProductPushServiceImpl implements AdProductPushService {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("stat_date", java.sql.Date.valueOf(statDate));
             row.put("account_short", account);
+            row.put("portfolio_name", mode("portfolioName"));
             row.put("currency", mode("currency"));
             row.put("campaign_name", mode("campaignName"));
             row.put("ad_group_name", adGroup);

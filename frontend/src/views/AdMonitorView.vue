@@ -1,36 +1,80 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchAdPushList, importAdPushFolder } from '@/api/adPush'
+import {
+  fetchAdGroupDetail,
+  fetchAdMonitorDashboard,
+  fetchAdMonitorMeta,
+  importAdPushFolder,
+} from '@/api/adPush'
 import { useAuthStore } from '@/stores/auth'
-import type { AdPushRow, AdPushSummary } from '@/types/business'
+import type {
+  AdGroupRow,
+  AdMonitorProductRow,
+  AdMonitorSummary,
+  AdMonitorTrendPoint,
+  AdGroupPage,
+  AdMonitorMeta,
+} from '@/types/business'
+
+type Mode = 'week' | 'month'
+type MetricKey = 'sales7d' | 'spend' | 'impressions' | 'clicks' | 'ctr' | 'acos'
 
 const auth = useAuthStore()
 const canWrite = auth.can('business:write')
 
-const rows = ref<AdPushRow[]>([])
-const summary = ref<AdPushSummary>({
-  groupCount: 0,
+const mode = ref<Mode>('week')
+const dateRange = ref<[string, string] | null>(null)
+const currency = ref('')
+const portfolio = ref('')
+const search = ref('')
+
+const metaData = reactive<AdMonitorMeta>({
+  min_period: '',
+  max_period: '',
+  currencies: [],
+  portfolios: [],
+  default_currency: '',
+})
+
+const summary = ref<AdMonitorSummary>({
+  productCount: 0,
   impressions: 0,
   clicks: 0,
   spend: 0,
   sales7d: 0,
   units7d: 0,
-  cpc: 0,
 })
-const dateOptions = ref<string[]>([])
-const countryOptions = ref<string[]>([])
+const trend = ref<AdMonitorTrendPoint[]>([])
+const rows = ref<AdMonitorProductRow[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
 const importing = ref(false)
 const errorMessage = ref('')
-const search = ref('')
-const statDate = ref('')
-const country = ref('')
 
 const folderInput = ref<HTMLInputElement | null>(null)
+
+// ----------------------------- 趋势图 -----------------------------
+const trendMetric = ref<MetricKey>('sales7d')
+const metricOptions: { value: MetricKey; label: string }[] = [
+  { value: 'sales7d', label: '7天总销售额' },
+  { value: 'spend', label: '花费' },
+  { value: 'impressions', label: '展示量' },
+  { value: 'clicks', label: '点击量' },
+  { value: 'ctr', label: 'CTR' },
+  { value: 'acos', label: 'ACOS' },
+]
+const activeMetricLabel = computed(
+  () => metricOptions.find((item) => item.value === trendMetric.value)?.label ?? '',
+)
+
+const chartWrap = ref<HTMLElement | null>(null)
+const chartWidth = ref(960)
+const chartHeight = 260
+const hoverIndex = ref<number | null>(null)
+let resizeObserver: ResizeObserver | null = null
 
 const intFormatter = new Intl.NumberFormat('en-US')
 const moneyFormatter = new Intl.NumberFormat('en-US', {
@@ -51,54 +95,213 @@ function formatMoney(value: unknown): string {
   return moneyFormatter.format(toNumber(value))
 }
 
-function formatCpc(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '—'
-  return moneyFormatter.format(toNumber(value))
+/** 由汇总后的分子 / 分母重新计算比率（避免直接平均比率） */
+function ratioPercent(numerator: unknown, denominator: unknown): string {
+  const den = toNumber(denominator)
+  if (!den) return '—'
+  return `${((toNumber(numerator) / den) * 100).toFixed(2)}%`
 }
 
-/** 比率字段（库内存小数：0.0096 → 0.96%）；为空表示分母为 0 未计算 */
-function formatPercent(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '—'
-  return `${(toNumber(value) * 100).toFixed(2)}%`
+function ratioMoney(numerator: unknown, denominator: unknown): string {
+  const den = toNumber(denominator)
+  if (!den) return '—'
+  return formatMoney(toNumber(numerator) / den)
 }
 
-const ctrText = computed(() => {
-  const impressions = toNumber(summary.value.impressions)
-  const clicks = toNumber(summary.value.clicks)
-  if (!impressions) return '—'
-  return `${((clicks / impressions) * 100).toFixed(2)}%`
+// ----------------------------- 汇总卡片 -----------------------------
+const summaryCards = computed(() => {
+  const s = summary.value
+  return [
+    { label: '展示量', value: formatInt(s.impressions) },
+    { label: '点击量', value: formatInt(s.clicks) },
+    { label: 'CTR', value: ratioPercent(s.clicks, s.impressions) },
+    { label: 'CPC', value: ratioMoney(s.spend, s.clicks) },
+    { label: '花费', value: formatMoney(s.spend) },
+    { label: '7天总销售额', value: formatMoney(s.sales7d) },
+    { label: '7天总订单', value: formatInt(s.units7d) },
+    { label: '7天转化率', value: ratioPercent(s.units7d, s.clicks) },
+    { label: 'ACOS', value: ratioPercent(s.spend, s.sales7d) },
+    { label: 'TACOS', value: '—' },
+  ]
 })
 
-const acosText = computed(() => {
-  const sales = toNumber(summary.value.sales7d)
-  const spend = toNumber(summary.value.spend)
-  if (!sales) return '—'
-  return `${((spend / sales) * 100).toFixed(2)}%`
+// ----------------------------- 趋势计算 -----------------------------
+function metricValue(point: AdMonitorTrendPoint, metric: MetricKey): number {
+  switch (metric) {
+    case 'ctr':
+      return toNumber(point.impressions) ? toNumber(point.clicks) / toNumber(point.impressions) : 0
+    case 'acos':
+      return toNumber(point.sales7d) ? toNumber(point.spend) / toNumber(point.sales7d) : 0
+    case 'spend':
+      return toNumber(point.spend)
+    case 'impressions':
+      return toNumber(point.impressions)
+    case 'clicks':
+      return toNumber(point.clicks)
+    default:
+      return toNumber(point.sales7d)
+  }
+}
+
+function isPercentMetric(metric: MetricKey): boolean {
+  return metric === 'ctr' || metric === 'acos'
+}
+
+function niceStep(raw: number): number {
+  if (raw <= 0) return 1
+  const exponent = Math.floor(Math.log10(raw))
+  const fraction = raw / 10 ** exponent
+  const candidates = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+  const niceFraction = candidates.find((item) => fraction <= item) ?? 10
+  return niceFraction * 10 ** exponent
+}
+
+function formatAxisValue(value: number, metric: MetricKey): string {
+  if (isPercentMetric(metric)) {
+    const percent = value * 100
+    return `${percent >= 1 ? percent.toFixed(0) : percent.toFixed(2)}%`
+  }
+  if (value >= 1000) return `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)}k`
+  if (metric === 'spend' || metric === 'sales7d') {
+    return value >= 100 ? value.toFixed(0) : moneyFormatter.format(value)
+  }
+  return intFormatter.format(Math.round(value))
+}
+
+function formatMetricValue(value: number): string {
+  if (isPercentMetric(trendMetric.value)) return `${(value * 100).toFixed(2)}%`
+  if (trendMetric.value === 'spend' || trendMetric.value === 'sales7d') return formatMoney(value)
+  return formatInt(value)
+}
+
+const chartData = computed(() => {
+  const width = Math.max(chartWidth.value, 320)
+  const padLeft = 62
+  const padRight = 26
+  const padTop = 18
+  const padBottom = 34
+  const plotWidth = Math.max(width - padLeft - padRight, 10)
+  const plotHeight = chartHeight - padTop - padBottom
+  const plotBottom = padTop + plotHeight
+
+  const rawPoints = trend.value.map((item) => ({
+    period: item.period,
+    value: metricValue(item, trendMetric.value),
+  }))
+  const maxRaw = rawPoints.reduce((max, item) => Math.max(max, item.value), 0)
+  let yMax = 1
+  if (maxRaw > 0) {
+    yMax = niceStep(maxRaw / 4) * 4
+  }
+  const yTicks = [0, 1, 2, 3, 4].map((index) => {
+    const value = (yMax * (4 - index)) / 4
+    const y = padTop + (index / 4) * plotHeight
+    return { y, label: formatAxisValue(value, trendMetric.value) }
+  })
+  const points = rawPoints.map((item, index) => ({
+    ...item,
+    x:
+      rawPoints.length === 1
+        ? padLeft + plotWidth / 2
+        : padLeft + (index / (rawPoints.length - 1)) * plotWidth,
+    y: padTop + plotHeight - (yMax === 0 ? 0 : (item.value / yMax) * plotHeight),
+  }))
+  const linePath = points
+    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`)
+    .join(' ')
+  const areaPath = points.length
+    ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${plotBottom} L ${points[0].x.toFixed(1)} ${plotBottom} Z`
+    : ''
+
+  const bandHalf =
+    points.length > 1 ? Math.max(plotWidth / (points.length - 1) / 2, 14) : plotWidth / 2
+
+  return {
+    padLeft,
+    padRight,
+    padTop,
+    plotBottom,
+    plotHeight,
+    points,
+    yTicks,
+    linePath,
+    areaPath,
+    bandHalf,
+  }
 })
 
-const roasText = computed(() => {
-  const sales = toNumber(summary.value.sales7d)
-  const spend = toNumber(summary.value.spend)
-  if (!spend) return '—'
-  return (sales / spend).toFixed(2)
+const hoverPoint = computed(() => {
+  if (hoverIndex.value === null) return null
+  return chartData.value.points[hoverIndex.value] ?? null
 })
 
-async function loadAds() {
+const tooltip = computed(() => {
+  const point = hoverPoint.value
+  if (!point) return { x: 0, y: 0 }
+  let x = point.x + 12
+  if (x + 174 > chartWidth.value - 6) x = point.x - 174 - 12
+  let y = point.y - 66
+  if (y < 4) y = point.y + 14
+  return { x, y }
+})
+
+function showXLabel(index: number): boolean {
+  const length = chartData.value.points.length
+  if (length <= 10) return true
+  const step = Math.ceil(length / 10)
+  return index % step === 0 || index === length - 1
+}
+
+function xLabel(period: string): string {
+  if (mode.value === 'month') return period
+  return trend.value.length <= 6 ? period : period.slice(5)
+}
+
+// ----------------------------- 数据加载 -----------------------------
+function filterParams() {
+  return {
+    mode: mode.value,
+    start: dateRange.value?.[0] ?? '',
+    end: dateRange.value?.[1] ?? '',
+    currency: currency.value,
+    portfolio: portfolio.value,
+    search: search.value.trim(),
+  }
+}
+
+async function loadMeta(resetFilters: boolean) {
+  const meta = await fetchAdMonitorMeta()
+  metaData.min_period = meta.min_period ?? ''
+  metaData.max_period = meta.max_period ?? ''
+  metaData.currencies = meta.currencies ?? []
+  metaData.portfolios = meta.portfolios ?? []
+  metaData.default_currency = meta.default_currency ?? ''
+  if (resetFilters || !dateRange.value) {
+    dateRange.value = metaData.min_period
+      ? [metaData.min_period, metaData.max_period]
+      : null
+  }
+  if (!currency.value || (metaData.currencies.length && !metaData.currencies.includes(currency.value))) {
+    currency.value = metaData.default_currency || metaData.currencies[0] || ''
+  }
+  if (portfolio.value && !metaData.portfolios.includes(portfolio.value)) {
+    portfolio.value = ''
+  }
+}
+
+async function loadDashboard() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const result = await fetchAdPushList({
+    const result = await fetchAdMonitorDashboard({
+      ...filterParams(),
       page: page.value,
       page_size: pageSize.value,
-      search: search.value,
-      stat_date: statDate.value,
-      country: country.value,
     })
-    rows.value = result.rows
     summary.value = result.summary ?? summary.value
-    dateOptions.value = result.filters?.dates ?? []
-    countryOptions.value = result.filters?.countries ?? []
-    total.value = result.total
+    trend.value = result.trend ?? []
+    rows.value = result.rows ?? []
+    total.value = result.total ?? 0
   } catch (error) {
     errorMessage.value = (error as Error).message
   } finally {
@@ -106,23 +309,66 @@ async function loadAds() {
   }
 }
 
+async function initPage() {
+  loading.value = true
+  try {
+    await loadMeta(true)
+  } catch (error) {
+    errorMessage.value = (error as Error).message
+    loading.value = false
+    return
+  }
+  await loadDashboard()
+}
+
 function handleQuery() {
   page.value = 1
-  loadAds()
+  loadDashboard()
 }
 
 function handleFilterChange() {
   page.value = 1
-  loadAds()
+  loadDashboard()
 }
 
-function handleReset() {
-  search.value = ''
-  statDate.value = ''
-  country.value = ''
+function setMode(value: Mode) {
+  if (mode.value === value) return
+  mode.value = value
   handleQuery()
 }
 
+const hasFilter = computed(() => {
+  const start = dateRange.value?.[0] ?? ''
+  const end = dateRange.value?.[1] ?? ''
+  return (
+    start !== metaData.min_period ||
+    end !== metaData.max_period ||
+    currency.value !== metaData.default_currency ||
+    portfolio.value !== '' ||
+    search.value.trim() !== ''
+  )
+})
+
+function handleReset() {
+  dateRange.value = metaData.min_period ? [metaData.min_period, metaData.max_period] : null
+  currency.value = metaData.default_currency || metaData.currencies[0] || ''
+  portfolio.value = ''
+  search.value = ''
+  handleQuery()
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(search, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    handleQuery()
+  }, 350)
+})
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
+// ----------------------------- 导入文件夹 -----------------------------
 function triggerImport() {
   folderInput.value?.click()
 }
@@ -147,8 +393,9 @@ async function onFolderChange(event: Event) {
       const more = result.errors.length > 3 ? ` 等 ${result.errors.length} 条` : ''
       ElMessage.warning(`导入提示：${preview}${more}`)
     }
+    await loadMeta(true)
     page.value = 1
-    await loadAds()
+    await loadDashboard()
   } catch (error) {
     ElMessage.error(`导入失败：${(error as Error).message}`)
   } finally {
@@ -156,17 +403,91 @@ async function onFolderChange(event: Event) {
   }
 }
 
-onMounted(loadAds)
+// ----------------------------- 广告组明细弹窗 -----------------------------
+const detailVisible = ref(false)
+const detailTarget = ref<AdMonitorProductRow | null>(null)
+const detailRows = ref<AdGroupRow[]>([])
+const detailTotal = ref(0)
+const detailPage = ref(1)
+const detailPageSize = ref(20)
+const detailLoading = ref(false)
+const detailError = ref('')
+
+async function loadDetail() {
+  const target = detailTarget.value
+  if (!target) return
+  detailLoading.value = true
+  detailError.value = ''
+  try {
+    const params = filterParams()
+    const result: AdGroupPage = await fetchAdGroupDetail({
+      asin: target.asin,
+      country: target.country,
+      start: params.start,
+      end: params.end,
+      currency: target.currency || params.currency,
+      portfolio: params.portfolio,
+      page: detailPage.value,
+      page_size: detailPageSize.value,
+    })
+    detailRows.value = result.rows ?? []
+    detailTotal.value = result.total ?? 0
+  } catch (error) {
+    detailError.value = (error as Error).message
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function openDetail(row: AdMonitorProductRow) {
+  detailTarget.value = row
+  detailPage.value = 1
+  detailRows.value = []
+  detailTotal.value = 0
+  detailVisible.value = true
+  loadDetail()
+}
+
+function handleDetailQuery() {
+  loadDetail()
+}
+
+function handleDetailSizeChange() {
+  detailPage.value = 1
+  loadDetail()
+}
+
+onMounted(async () => {
+  if (chartWrap.value) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width
+      if (width && width > 0) chartWidth.value = width
+    })
+    resizeObserver.observe(chartWrap.value)
+  }
+  await initPage()
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+})
 </script>
 
 <template>
   <div class="ad-monitor-page" v-loading="loading">
-    <el-alert v-if="errorMessage" :title="`加载失败：${errorMessage}`" type="error" show-icon :closable="false" />
+    <el-alert
+      v-if="errorMessage"
+      :title="`加载失败：${errorMessage}`"
+      type="error"
+      show-icon
+      :closable="false"
+    />
 
     <div class="page-head">
-      <span class="page-hint">
-        广告监控：选择每周「商品推广表」文件夹导入（如 0BC-20261027.xlsx），按「导入文件名日期 + 账号 + 广告组名称」分组，展示量 / 点击量 / 花费 / 7天总销售额 / 7天总销售量 求和，CPC 取组内有效平均值；ACOS = 花费 / 7天总销售额、CVR = 7天总销售量 / 点击量、CTR = 点击量 / 展示量（分组求和后计算）；重复导入同一天会覆盖当天数据
-      </span>
+      <div class="page-title-wrap">
+        <h2 class="page-title">广告监控</h2>
+        <span class="page-hint">按周／月查看各产品的广告表现，比率指标均为区间内数据汇总后重新计算</span>
+      </div>
       <div class="page-actions">
         <input
           ref="folderInput"
@@ -176,172 +497,339 @@ onMounted(loadAds)
           hidden
           @change="onFolderChange"
         />
-        <el-button v-if="canWrite" type="primary" :loading="importing" @click="triggerImport">
-          + 导入文件夹
-        </el-button>
+        <el-tooltip
+          content="选择每周商品推广表文件夹（xlsx/xls），按文件名日期 + 账号 + 广告组聚合入库"
+          placement="bottom-end"
+        >
+          <el-button v-if="canWrite" type="primary" :loading="importing" @click="triggerImport">
+            + 导入文件夹
+          </el-button>
+        </el-tooltip>
       </div>
     </div>
 
-    <div class="summary-grid">
-      <div class="summary-card">
-        <div class="summary-label">广告组数</div>
-        <div class="summary-value">{{ formatInt(summary.groupCount) }}</div>
+    <div class="filter-bar">
+      <div class="mode-switch">
+        <button type="button" :class="{ active: mode === 'week' }" @click="setMode('week')">按周</button>
+        <button type="button" :class="{ active: mode === 'month' }" @click="setMode('month')">按月</button>
       </div>
-      <div class="summary-card">
-        <div class="summary-label">展示量</div>
-        <div class="summary-value">{{ formatInt(summary.impressions) }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">点击量</div>
-        <div class="summary-value">{{ formatInt(summary.clicks) }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">点击率 (CTR)</div>
-        <div class="summary-value">{{ ctrText }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">花费</div>
-        <div class="summary-value">{{ formatMoney(summary.spend) }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">单次点击成本 (CPC)</div>
-        <div class="summary-value">{{ formatCpc(summary.cpc) }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">7天总销售额</div>
-        <div class="summary-value">{{ formatMoney(summary.sales7d) }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">7天总销售量(#)</div>
-        <div class="summary-value">{{ formatInt(summary.units7d) }}</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-label">ACOS / ROAS</div>
-        <div class="summary-value">{{ acosText }} / {{ roasText }}</div>
-      </div>
-    </div>
-
-    <div class="toolbar">
-      <div class="toolbar-left">
+      <el-date-picker
+        v-model="dateRange"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        format="YYYY-MM-DD"
+        range-separator="~"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        :clearable="false"
+        class="date-range"
+        @change="handleFilterChange"
+      />
+      <el-select
+        v-model="currency"
+        placeholder="币种"
+        class="filter-select currency-select"
+        @change="handleFilterChange"
+      >
+        <el-option label="全部币种" value="" />
+        <el-option v-for="item in metaData.currencies" :key="item" :label="item" :value="item" />
+      </el-select>
+      <el-select
+        v-model="portfolio"
+        placeholder="全部广告组合"
+        class="portfolio-select"
+        @change="handleFilterChange"
+      >
+        <el-option label="全部广告组合" value="" />
+        <el-option v-for="item in metaData.portfolios" :key="item" :label="item" :value="item" />
+      </el-select>
+      <div class="filter-right">
         <el-input
           v-model="search"
-          placeholder="搜索广告活动 / 广告组 / SKU / ASIN / 账号"
+          placeholder="搜索 ASIN / 辅助列"
           clearable
           class="search-input"
           @keyup.enter="handleQuery"
           @clear="handleQuery"
         />
-        <el-select
-          v-model="statDate"
-          placeholder="全部日期"
-          clearable
-          class="filter-select"
-          @change="handleFilterChange"
-        >
-          <el-option v-for="item in dateOptions" :key="item" :value="item" :label="item" />
-        </el-select>
-        <el-select
-          v-model="country"
-          placeholder="全部国家/地区"
-          clearable
-          class="filter-select"
-          @change="handleFilterChange"
-        >
-          <el-option v-for="item in countryOptions" :key="item" :value="item" :label="item" />
-        </el-select>
-        <el-button @click="handleQuery">查询</el-button>
-        <el-button v-if="search || statDate || country" link type="primary" @click="handleReset">
-          重置
-        </el-button>
-      </div>
-      <div class="toolbar-right">
-        <span class="group-count">共 {{ formatInt(total) }} 个广告组</span>
+        <el-button v-if="hasFilter" link type="primary" @click="handleReset">重置筛选</el-button>
       </div>
     </div>
 
-    <el-table :data="rows" size="small" class="ad-table" header-cell-class-name="ad-th">
-      <el-table-column prop="statDate" label="日期" width="100" fixed="left" />
-      <el-table-column prop="accountShort" label="账号" width="80" fixed="left">
-        <template #default="{ row }">
-          <span v-if="row.accountShort">{{ row.accountShort }}</span>
-          <span v-else class="cell-empty">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="currency" label="货币" width="72">
-        <template #default="{ row }">
-          <span v-if="row.currency">{{ row.currency }}</span>
-          <span v-else class="cell-empty">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="campaignName" label="广告活动名称" min-width="220" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.campaignName">{{ row.campaignName }}</span>
-          <span v-else class="cell-empty">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="adGroupName" label="广告组名称" min-width="230" show-overflow-tooltip />
-      <el-table-column prop="country" label="国家/地区" width="96">
-        <template #default="{ row }">
-          <span v-if="row.country">{{ row.country }}</span>
-          <span v-else class="cell-empty">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="adSku" label="广告SKU" min-width="200" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.adSku">{{ row.adSku }}</span>
-          <span v-else class="cell-empty">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="adAsin" label="广告ASIN" width="110" show-overflow-tooltip />
-      <el-table-column prop="impressions" label="展示量" width="96" align="right">
-        <template #default="{ row }">{{ formatInt(row.impressions) }}</template>
-      </el-table-column>
-      <el-table-column prop="clicks" label="点击量" width="84" align="right">
-        <template #default="{ row }">{{ formatInt(row.clicks) }}</template>
-      </el-table-column>
-      <el-table-column prop="ctr" label="点击率 (CTR)" width="112" align="right">
-        <template #default="{ row }">{{ formatPercent(row.ctr) }}</template>
-      </el-table-column>
-      <el-table-column prop="cpc" label="单次点击成本 (CPC)" width="132" align="right">
-        <template #default="{ row }">{{ formatCpc(row.cpc) }}</template>
-      </el-table-column>
-      <el-table-column prop="spend" label="花费" width="100" align="right">
-        <template #default="{ row }">{{ formatMoney(row.spend) }}</template>
-      </el-table-column>
-      <el-table-column prop="sales7d" label="7天总销售额" width="112" align="right">
-        <template #default="{ row }">{{ formatMoney(row.sales7d) }}</template>
-      </el-table-column>
-      <el-table-column prop="acos" label="ACOS" width="90" align="right">
-        <template #default="{ row }">{{ formatPercent(row.acos) }}</template>
-      </el-table-column>
-      <el-table-column prop="units7d" label="7天总销售量(#)" width="122" align="right">
-        <template #default="{ row }">{{ formatInt(row.units7d) }}</template>
-      </el-table-column>
-      <el-table-column prop="cvr" label="CVR" width="90" align="right">
-        <template #default="{ row }">{{ formatPercent(row.cvr) }}</template>
-      </el-table-column>
-      <el-table-column prop="tacos" label="TACOS" width="90" align="right">
-        <template #default="{ row }">{{ formatPercent(row.tacos) }}</template>
-      </el-table-column>
-    </el-table>
+    <div class="summary-grid">
+      <div v-for="card in summaryCards" :key="card.label" class="summary-card">
+        <div class="summary-label">{{ card.label }}</div>
+        <div class="summary-value">{{ card.value }}</div>
+      </div>
+    </div>
 
-    <div class="pager">
-      <span class="pager-total">共 {{ formatInt(total) }} 条记录</span>
-      <el-pagination
-        v-model:current-page="page"
-        v-model:page-size="pageSize"
-        :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="prev, pager, next, sizes, jumper"
-        background
-        @current-change="loadAds"
-        @size-change="handleQuery"
+    <div class="panel trend-panel">
+      <div class="panel-head">
+        <span class="panel-title">趋势（{{ mode === 'week' ? '周维度' : '月维度' }}）</span>
+        <el-select v-model="trendMetric" size="small" class="metric-select">
+          <el-option
+            v-for="item in metricOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </div>
+      <div ref="chartWrap" class="trend-chart">
+        <svg
+          v-if="chartData.points.length"
+          :width="chartWidth"
+          :height="chartHeight"
+          :viewBox="`0 0 ${chartWidth} ${chartHeight}`"
+        >
+          <defs>
+            <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#409eff" stop-opacity="0.2" />
+              <stop offset="100%" stop-color="#409eff" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          <g v-for="tick in chartData.yTicks" :key="tick.label">
+            <line
+              :x1="chartData.padLeft"
+              :x2="chartWidth - chartData.padRight"
+              :y1="tick.y"
+              :y2="tick.y"
+              stroke="#ebeef5"
+              stroke-width="1"
+            />
+            <text
+              :x="chartData.padLeft - 10"
+              :y="tick.y + 4"
+              text-anchor="end"
+              class="axis-label"
+            >
+              {{ tick.label }}
+            </text>
+          </g>
+          <path v-if="chartData.points.length > 1" :d="chartData.areaPath" fill="url(#trendFill)" />
+          <path
+            v-if="chartData.points.length > 1"
+            :d="chartData.linePath"
+            fill="none"
+            stroke="#409eff"
+            stroke-width="2.2"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          />
+          <g v-for="(point, index) in chartData.points" :key="point.period">
+            <line
+              v-if="hoverIndex === index"
+              :x1="point.x"
+              :x2="point.x"
+              :y1="chartData.padTop"
+              :y2="chartData.plotBottom"
+              stroke="#c6e2ff"
+              stroke-width="1"
+              stroke-dasharray="4 3"
+            />
+            <text
+              v-if="showXLabel(index)"
+              :x="point.x"
+              :y="chartHeight - 10"
+              text-anchor="middle"
+              class="axis-label"
+            >
+              {{ xLabel(point.period) }}
+            </text>
+            <circle
+              :cx="point.x"
+              :cy="point.y"
+              :r="hoverIndex === index ? 5 : 3.5"
+              fill="#fff"
+              stroke="#409eff"
+              stroke-width="2"
+            />
+            <rect
+              :x="point.x - chartData.bandHalf"
+              :y="chartData.padTop"
+              :width="chartData.bandHalf * 2"
+              :height="chartData.plotHeight"
+              fill="transparent"
+              @mouseenter="hoverIndex = index"
+              @mouseleave="hoverIndex = null"
+            />
+          </g>
+          <g v-if="hoverPoint" :transform="`translate(${tooltip.x}, ${tooltip.y})`" pointer-events="none">
+            <rect x="0" y="0" width="174" height="54" rx="6" fill="#fff" stroke="#e4e7ed" />
+            <text x="12" y="21" class="tip-period">{{ hoverPoint.period }}</text>
+            <text x="12" y="41" class="tip-value">
+              {{ activeMetricLabel }}：{{ formatMetricValue(hoverPoint.value) }}
+            </text>
+          </g>
+        </svg>
+        <div v-else class="chart-empty">所选条件下暂无趋势数据</div>
+      </div>
+    </div>
+
+    <div class="panel detail-panel">
+      <div class="panel-head">
+        <span class="panel-title">产品广告明细</span>
+      </div>
+      <el-table
+        v-if="rows.length"
+        :data="rows"
+        size="small"
+        class="ad-table"
+        header-cell-class-name="ad-th"
+      >
+        <el-table-column label="产品" min-width="230" fixed="left">
+          <template #default="{ row }">
+            <div class="product-cell">
+              <div class="product-title">{{ row.asin }}·{{ row.country }}</div>
+              <div class="product-sub">{{ row.productName || '—' }}</div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="currency" label="币种" width="76">
+          <template #default="{ row }">
+            <span v-if="row.currency">{{ row.currency }}</span>
+            <span v-else class="cell-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="impressions" label="展示量" width="104" align="right">
+          <template #default="{ row }">{{ formatInt(row.impressions) }}</template>
+        </el-table-column>
+        <el-table-column prop="clicks" label="点击量" width="86" align="right">
+          <template #default="{ row }">{{ formatInt(row.clicks) }}</template>
+        </el-table-column>
+        <el-table-column label="CTR" width="96" align="right">
+          <template #default="{ row }">{{ ratioPercent(row.clicks, row.impressions) }}</template>
+        </el-table-column>
+        <el-table-column label="CPC" width="90" align="right">
+          <template #default="{ row }">{{ ratioMoney(row.spend, row.clicks) }}</template>
+        </el-table-column>
+        <el-table-column prop="spend" label="花费" width="100" align="right">
+          <template #default="{ row }">{{ formatMoney(row.spend) }}</template>
+        </el-table-column>
+        <el-table-column prop="sales7d" label="7天总销售额" width="124" align="right">
+          <template #default="{ row }">{{ formatMoney(row.sales7d) }}</template>
+        </el-table-column>
+        <el-table-column prop="units7d" label="7天总订单" width="104" align="right">
+          <template #default="{ row }">{{ formatInt(row.units7d) }}</template>
+        </el-table-column>
+        <el-table-column label="ACOS" width="92" align="right">
+          <template #default="{ row }">{{ ratioPercent(row.spend, row.sales7d) }}</template>
+        </el-table-column>
+        <el-table-column label="转化率" width="92" align="right">
+          <template #default="{ row }">{{ ratioPercent(row.units7d, row.clicks) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openDetail(row)">广告组明细</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div v-else-if="!loading" class="empty-hint">
+        所选条件下暂无基本链接广告数据。可在右上角点击「导入文件夹」选择每周「商品推广表」文件夹（读取全部
+        Excel，按文件名日期 + 账号 + 广告组名称聚合入库）。
+      </div>
+
+      <div v-if="rows.length || total > 0" class="pager">
+        <span class="pager-total">共 {{ formatInt(total) }} 条</span>
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="sizes, prev, pager, next"
+          background
+          @current-change="loadDashboard"
+          @size-change="handleQuery"
+        />
+      </div>
+    </div>
+
+    <el-dialog
+      v-model="detailVisible"
+      :title="`广告组明细 · ${detailTarget?.asin ?? ''} · ${detailTarget?.country ?? ''}`"
+      width="min(1240px, 94vw)"
+      top="6vh"
+      destroy-on-close
+    >
+      <div v-if="detailTarget" class="dialog-sub">
+        {{ detailTarget.productName || '—' }} · {{ detailTarget.currency || '—' }}
+      </div>
+      <el-alert
+        v-if="detailError"
+        :title="`加载失败：${detailError}`"
+        type="error"
+        show-icon
+        :closable="false"
+        class="detail-alert"
       />
-    </div>
-
-    <div v-if="!loading && !rows.length" class="empty-hint">
-      暂无广告推广数据。点击「导入文件夹」选择每周「商品推广表」文件夹，系统会读取文件夹内全部 Excel（需包含「广告组名称」列），按文件名日期 + 账号 + 广告组名称 聚合入库。
-    </div>
+      <el-table
+        v-loading="detailLoading"
+        :data="detailRows"
+        size="small"
+        class="ad-table"
+        header-cell-class-name="ad-th"
+        max-height="480"
+      >
+        <el-table-column prop="portfolioName" label="广告组合" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.portfolioName">{{ row.portfolioName }}</span>
+            <span v-else class="cell-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="campaignName" label="广告活动" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.campaignName">{{ row.campaignName }}</span>
+            <span v-else class="cell-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="adGroupName" label="广告组" min-width="240" show-overflow-tooltip />
+        <el-table-column prop="currency" label="币种" width="72">
+          <template #default="{ row }">
+            <span v-if="row.currency">{{ row.currency }}</span>
+            <span v-else class="cell-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="impressions" label="展示量" width="96" align="right">
+          <template #default="{ row }">{{ formatInt(row.impressions) }}</template>
+        </el-table-column>
+        <el-table-column prop="clicks" label="点击量" width="82" align="right">
+          <template #default="{ row }">{{ formatInt(row.clicks) }}</template>
+        </el-table-column>
+        <el-table-column label="CTR" width="88" align="right">
+          <template #default="{ row }">{{ ratioPercent(row.clicks, row.impressions) }}</template>
+        </el-table-column>
+        <el-table-column label="CPC" width="82" align="right">
+          <template #default="{ row }">{{ ratioMoney(row.spend, row.clicks) }}</template>
+        </el-table-column>
+        <el-table-column prop="spend" label="花费" width="92" align="right">
+          <template #default="{ row }">{{ formatMoney(row.spend) }}</template>
+        </el-table-column>
+        <el-table-column prop="sales7d" label="7天销售额" width="110" align="right">
+          <template #default="{ row }">{{ formatMoney(row.sales7d) }}</template>
+        </el-table-column>
+        <el-table-column prop="units7d" label="7天订单" width="92" align="right">
+          <template #default="{ row }">{{ formatInt(row.units7d) }}</template>
+        </el-table-column>
+        <el-table-column label="ACOS" width="88" align="right">
+          <template #default="{ row }">{{ ratioPercent(row.spend, row.sales7d) }}</template>
+        </el-table-column>
+      </el-table>
+      <div v-if="detailRows.length || detailTotal > 0" class="pager dialog-pager">
+        <span class="pager-total">共 {{ formatInt(detailTotal) }} 条</span>
+        <el-pagination
+          v-model:current-page="detailPage"
+          v-model:page-size="detailPageSize"
+          :total="detailTotal"
+          :page-sizes="[20, 50, 100]"
+          layout="sizes, prev, pager, next"
+          background
+          @current-change="handleDetailQuery"
+          @size-change="handleDetailSizeChange"
+        />
+      </div>
+      <div v-else-if="!detailLoading" class="empty-hint dialog-empty">该产品暂无广告组明细数据</div>
+    </el-dialog>
   </div>
 </template>
 
@@ -353,22 +841,34 @@ onMounted(loadAds)
   background: #fff;
   border: 1px solid #ebeef5;
   border-radius: 8px;
-  padding: 14px 18px 18px;
+  padding: 16px 20px 20px;
 }
 
 .page-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.page-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
 }
 
 .page-hint {
   font-size: 12px;
   color: #909399;
   line-height: 1.6;
-  max-width: 1080px;
 }
 
 .page-actions {
@@ -377,9 +877,70 @@ onMounted(loadAds)
   gap: 8px;
 }
 
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: #f9fafc;
+  border: 1px solid #eef1f6;
+  border-radius: 6px;
+}
+
+.mode-switch {
+  display: inline-flex;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.mode-switch button {
+  border: none;
+  background: #fff;
+  color: #606266;
+  font-size: 12px;
+  padding: 6px 12px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.mode-switch button + button {
+  border-left: 1px solid #dcdfe6;
+}
+
+.mode-switch button.active {
+  background: #409eff;
+  color: #fff;
+}
+
+.date-range {
+  width: 250px !important;
+}
+
+.filter-select {
+  width: 150px;
+}
+
+.portfolio-select {
+  width: 230px;
+}
+
+.filter-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-input {
+  width: 240px;
+}
+
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -398,39 +959,69 @@ onMounted(loadAds)
 
 .summary-value {
   margin-top: 4px;
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 600;
   color: #303133;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.toolbar {
+.panel {
+  border: 1px solid #eef1f6;
+  border-radius: 6px;
+  padding: 12px 14px;
+  background: #fff;
+}
+
+.panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
-.toolbar-left {
+.panel-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.metric-select {
+  width: 140px;
+}
+
+.trend-chart {
+  width: 100%;
+  min-height: 220px;
+}
+
+.trend-chart svg {
+  display: block;
+}
+
+.axis-label {
+  font-size: 11px;
+  fill: #909399;
+}
+
+.tip-period {
+  font-size: 12px;
+  fill: #606266;
+}
+
+.tip-value {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #303133;
+}
+
+.chart-empty {
+  height: 220px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.search-input {
-  width: 300px;
-}
-
-.filter-select {
-  width: 160px;
-}
-
-.group-count {
-  font-size: 12px;
-  color: #606266;
+  justify-content: center;
+  font-size: 13px;
+  color: #909399;
 }
 
 .ad-table :deep(.cell) {
@@ -443,6 +1034,21 @@ onMounted(loadAds)
   font-weight: 600;
 }
 
+.product-cell {
+  line-height: 1.35;
+}
+
+.product-title {
+  font-weight: 600;
+  color: #303133;
+}
+
+.product-sub {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 2px;
+}
+
 .cell-empty {
   color: #c8ccd4;
 }
@@ -453,6 +1059,7 @@ onMounted(loadAds)
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin-top: 12px;
 }
 
 .pager-total {
@@ -462,11 +1069,37 @@ onMounted(loadAds)
 
 .empty-hint {
   margin: 0;
-  padding: 32px;
+  padding: 36px 16px;
   text-align: center;
   font-size: 13px;
   color: #909399;
   background: #fafcff;
   border-radius: 6px;
+  line-height: 1.7;
+}
+
+.dialog-sub {
+  font-size: 12px;
+  color: #909399;
+  margin: -6px 0 10px;
+}
+
+.detail-alert {
+  margin-bottom: 10px;
+}
+
+.dialog-pager {
+  margin-top: 12px;
+}
+
+.dialog-empty {
+  padding: 24px 16px;
+}
+
+@media (max-width: 1200px) {
+  .summary-grid {
+    grid-template-columns: repeat(5, minmax(110px, 1fr));
+    overflow-x: auto;
+  }
 }
 </style>

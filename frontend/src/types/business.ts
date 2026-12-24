@@ -309,3 +309,72 @@ export interface AdPushImportResult {
   errors: string[]
   message: string
 }
+
+export interface AdMonitorMeta {
+  min_period: string
+  max_period: string
+  currencies: string[]
+  portfolios: string[]
+  default_currency: string
+}
+
+export interface AdMonitorSummary {
+  productCount: number
+  impressions: number
+  clicks: number
+  spend: number
+  sales7d: number
+  units7d: number
+}
+
+export interface AdMonitorTrendPoint {
+  period: string
+  impressions: number
+  clicks: number
+  spend: number
+  sales7d: number
+  units7d: number
+}
+
+export interface AdMonitorProductRow {
+  asin: string
+  country: string
+  productName: string
+  sellerSku: string
+  currency: string
+  impressions: number
+  clicks: number
+  spend: number
+  sales7d: number
+  units7d: number
+}
+
+export interface AdMonitorDashboard {
+  summary: AdMonitorSummary
+  trend: AdMonitorTrendPoint[]
+  rows: AdMonitorProductRow[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface AdGroupRow {
+  portfolioName: string
+  campaignName: string
+  adGroupName: string
+  currency: string
+  impressions: number
+  clicks: number
+  spend: number
+  sales7d: number
+  units7d: number
+}
+
+export interface AdGroupPage {
+  rows: AdGroupRow[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}

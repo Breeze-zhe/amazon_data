@@ -1,5 +1,8 @@
 package com.amazondata.adpush.service;
 
+import com.amazondata.adpush.dto.AdGroupPage;
+import com.amazondata.adpush.dto.AdMonitorDashboard;
+import com.amazondata.adpush.dto.AdMonitorMeta;
 import com.amazondata.adpush.dto.AdPushImportResult;
 import com.amazondata.adpush.dto.AdPushPage;
 import org.springframework.web.multipart.MultipartFile;
@@ -7,7 +10,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
 
 /**
- * 广告监控：推广表文件夹导入与广告组维度列表。
+ * 广告监控：推广表文件夹导入、产品（基本链接）维度看板与广告组明细。
  */
 public interface AdProductPushService {
 
@@ -15,4 +18,15 @@ public interface AdProductPushService {
 
     /** 导入一个文件夹内的全部推广表文件。 */
     AdPushImportResult importFolder(List<MultipartFile> files);
+
+    /** 筛选项元数据：有数据的周期范围、币种与广告组合。 */
+    AdMonitorMeta meta();
+
+    /** 产品（基本链接）维度广告看板：汇总 + 趋势 + 产品广告明细。 */
+    AdMonitorDashboard dashboard(String mode, String start, String end, String currency,
+                                 String portfolio, String search, int page, int pageSize);
+
+    /** 单个产品（ASIN + 国家/地区）的广告组明细。 */
+    AdGroupPage adGroups(String asin, String country, String start, String end, String currency,
+                         String portfolio, int page, int pageSize);
 }
