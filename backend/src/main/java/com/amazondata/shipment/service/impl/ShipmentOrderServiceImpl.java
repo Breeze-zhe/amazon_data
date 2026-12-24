@@ -100,17 +100,19 @@ public class ShipmentOrderServiceImpl implements ShipmentOrderService {
         int size = Math.min(Math.max(pageSize, 1), 200);
         String keyword = search == null ? "" : search.trim();
         String statusValue = status == null ? "" : status.trim();
+        // 数据权限：运营角色按关联的基本信息表 amazon_data.operation 过滤，管理员/只读不限制
+        String scope = CurrentUser.operationScope();
 
-        long total = mapper.count(keyword, statusValue);
+        long total = mapper.count(keyword, statusValue, scope);
         List<Map<String, Object>> rows = total == 0
                 ? List.of()
-                : mapper.selectPage(keyword, statusValue, size, (current - 1) * size).stream()
+                : mapper.selectPage(keyword, statusValue, scope, size, (current - 1) * size).stream()
                         .map(RowValues::serializeRow)
                         .toList();
 
-        Map<String, Object> summary = mapper.selectSummary(keyword, statusValue);
+        Map<String, Object> summary = mapper.selectSummary(keyword, statusValue, scope);
         Map<String, List<String>> filters = new LinkedHashMap<>();
-        filters.put("statuses", mapper.selectStatuses());
+        filters.put("statuses", mapper.selectStatuses(scope));
 
         return new ShipmentPage(rows, summary == null ? Map.of() : summary, filters,
                 total, current, size, Math.max((total + size - 1) / size, 1));

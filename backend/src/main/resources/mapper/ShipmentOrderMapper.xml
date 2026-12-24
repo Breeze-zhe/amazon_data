@@ -17,6 +17,14 @@
     <!-- 列表只看有发运单号的记录（无单号的多为已作废批号） -->
     <sql id="commonFilters">
         AND s.`shipment_no` IS NOT NULL AND s.`shipment_no` &lt;&gt; ''
+        <!-- 数据权限：运营角色只能看关联的基本信息表 amazon_data 中 operation 属于本账号的产品（全局产品对所有人可见） -->
+        <if test="scope != null and scope != ''">
+            AND EXISTS (
+                SELECT 1 FROM `amazon_data` sc
+                WHERE sc.`seller_sku_site` = CONCAT(s.`seller_sku`, s.`site`)
+                  AND (sc.`operation` IS NULL OR TRIM(sc.`operation`) = '' OR TRIM(sc.`operation`) = #{scope})
+            )
+        </if>
         <if test="search != null and search != ''">
             AND (
                 s.`shipment_no` LIKE CONCAT('%', #{search}, '%')
@@ -90,12 +98,19 @@
     </select>
 
     <select id="selectStatuses" resultType="string">
-        SELECT `shipment_status`
-        FROM `amz_shipment_order`
-        WHERE `shipment_no` IS NOT NULL AND `shipment_no` &lt;&gt; ''
-          AND `shipment_status` IS NOT NULL AND `shipment_status` &lt;&gt; ''
-        GROUP BY `shipment_status`
-        ORDER BY COUNT(*) DESC, `shipment_status`
+        SELECT s.`shipment_status`
+        FROM `amz_shipment_order` s
+        WHERE s.`shipment_no` IS NOT NULL AND s.`shipment_no` &lt;&gt; ''
+          AND s.`shipment_status` IS NOT NULL AND s.`shipment_status` &lt;&gt; ''
+          <if test="scope != null and scope != ''">
+              AND EXISTS (
+                  SELECT 1 FROM `amazon_data` sc
+                  WHERE sc.`seller_sku_site` = CONCAT(s.`seller_sku`, s.`site`)
+                    AND (sc.`operation` IS NULL OR TRIM(sc.`operation`) = '' OR TRIM(sc.`operation`) = #{scope})
+              )
+          </if>
+        GROUP BY s.`shipment_status`
+        ORDER BY COUNT(*) DESC, s.`shipment_status`
     </select>
 
     <delete id="deleteAll">
