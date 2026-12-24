@@ -410,8 +410,22 @@ public class AdProductPushServiceImpl implements AdProductPushService {
             row.put("spend", spend.setScale(4, RoundingMode.HALF_UP));
             row.put("sales_7d", sales7d.setScale(4, RoundingMode.HALF_UP));
             row.put("units_7d", units7d);
+            // 比率字段：均在分组求和后计算，存小数形式（0.0096 表示 0.96%），分母为 0 时留空
+            row.put("acos", ratio(spend, sales7d));
+            row.put("cvr", ratio(BigDecimal.valueOf(units7d), BigDecimal.valueOf(clicks)));
+            row.put("ctr", ratio(BigDecimal.valueOf(clicks), BigDecimal.valueOf(impressions)));
+            // TACOS 暂不计算，导入时留空，后续业务写入
+            row.put("tacos", null);
             row.put("source_file", sourceFile);
             return row;
+        }
+
+        /** 比率计算：分子 / 分母，保留 6 位小数；分母为 0 或空时返回 null。 */
+        private static BigDecimal ratio(BigDecimal numerator, BigDecimal denominator) {
+            if (numerator == null || denominator == null || denominator.signum() <= 0) {
+                return null;
+            }
+            return numerator.divide(denominator, 6, RoundingMode.HALF_UP);
         }
     }
 }

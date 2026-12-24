@@ -267,6 +267,10 @@ export interface AdPushRow {
   spend: number
   sales7d: number
   units7d: number
+  acos: number | null
+  cvr: number | null
+  ctr: number | null
+  tacos: number | null
   sourceFile: string
 }
 

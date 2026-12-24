@@ -45,6 +45,10 @@
             p.`spend`          AS spend,
             p.`sales_7d`       AS sales7d,
             p.`units_7d`       AS units7d,
+            p.`acos`           AS acos,
+            p.`cvr`            AS cvr,
+            p.`ctr`            AS ctr,
+            p.`tacos`          AS tacos,
             p.`source_file`    AS sourceFile
         FROM `amz_ad_product_push` p
         WHERE 1 = 1

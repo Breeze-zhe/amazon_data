@@ -56,6 +56,12 @@ function formatCpc(value: unknown): string {
   return moneyFormatter.format(toNumber(value))
 }
 
+/** 比率字段（库内存小数：0.0096 → 0.96%）；为空表示分母为 0 未计算 */
+function formatPercent(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—'
+  return `${(toNumber(value) * 100).toFixed(2)}%`
+}
+
 const ctrText = computed(() => {
   const impressions = toNumber(summary.value.impressions)
   const clicks = toNumber(summary.value.clicks)
@@ -159,7 +165,7 @@ onMounted(loadAds)
 
     <div class="page-head">
       <span class="page-hint">
-        广告监控：选择每周「商品推广表」文件夹导入（如 0BC-20261027.xlsx），按「导入文件名日期 + 账号 + 广告组名称」分组，展示量 / 点击量 / 花费 / 7天总销售额 / 7天总销售量 求和，CPC 取组内有效平均值；重复导入同一天会覆盖当天数据
+        广告监控：选择每周「商品推广表」文件夹导入（如 0BC-20261027.xlsx），按「导入文件名日期 + 账号 + 广告组名称」分组，展示量 / 点击量 / 花费 / 7天总销售额 / 7天总销售量 求和，CPC 取组内有效平均值；ACOS = 花费 / 7天总销售额、CVR = 7天总销售量 / 点击量、CTR = 点击量 / 展示量（分组求和后计算）；重复导入同一天会覆盖当天数据
       </span>
       <div class="page-actions">
         <input
@@ -293,6 +299,9 @@ onMounted(loadAds)
       <el-table-column prop="clicks" label="点击量" width="84" align="right">
         <template #default="{ row }">{{ formatInt(row.clicks) }}</template>
       </el-table-column>
+      <el-table-column prop="ctr" label="点击率 (CTR)" width="112" align="right">
+        <template #default="{ row }">{{ formatPercent(row.ctr) }}</template>
+      </el-table-column>
       <el-table-column prop="cpc" label="单次点击成本 (CPC)" width="132" align="right">
         <template #default="{ row }">{{ formatCpc(row.cpc) }}</template>
       </el-table-column>
@@ -302,8 +311,17 @@ onMounted(loadAds)
       <el-table-column prop="sales7d" label="7天总销售额" width="112" align="right">
         <template #default="{ row }">{{ formatMoney(row.sales7d) }}</template>
       </el-table-column>
+      <el-table-column prop="acos" label="ACOS" width="90" align="right">
+        <template #default="{ row }">{{ formatPercent(row.acos) }}</template>
+      </el-table-column>
       <el-table-column prop="units7d" label="7天总销售量(#)" width="122" align="right">
         <template #default="{ row }">{{ formatInt(row.units7d) }}</template>
+      </el-table-column>
+      <el-table-column prop="cvr" label="CVR" width="90" align="right">
+        <template #default="{ row }">{{ formatPercent(row.cvr) }}</template>
+      </el-table-column>
+      <el-table-column prop="tacos" label="TACOS" width="90" align="right">
+        <template #default="{ row }">{{ formatPercent(row.tacos) }}</template>
       </el-table-column>
     </el-table>
 
