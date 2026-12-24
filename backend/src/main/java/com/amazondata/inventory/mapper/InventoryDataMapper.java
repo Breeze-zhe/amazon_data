@@ -1,0 +1,53 @@
+package com.amazondata.inventory.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+import java.sql.Date;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 库存列表（amz_inventory_data）读写。
+ *
+ * <p>数据来自「重点listing报告-导出销售作业Listing列表」CSV，导入时按
+ * seller_sku + 站点简称 与基本信息表 amazon_data.seller_sku_site 匹配过滤。</p>
+ */
+@Mapper
+public interface InventoryDataMapper {
+
+    /** 分页列表。scope 为数据权限（运营账号名），null/空表示不限制。 */
+    List<Map<String, Object>> selectPage(@Param("search") String search,
+                                         @Param("importDate") String importDate,
+                                         @Param("siteCode") String siteCode,
+                                         @Param("scope") String scope,
+                                         @Param("limit") int limit,
+                                         @Param("offset") int offset);
+
+    long count(@Param("search") String search,
+               @Param("importDate") String importDate,
+               @Param("siteCode") String siteCode,
+               @Param("scope") String scope);
+
+    /** 顶部汇总指标。 */
+    Map<String, Object> selectSummary(@Param("search") String search,
+                                      @Param("importDate") String importDate,
+                                      @Param("siteCode") String siteCode,
+                                      @Param("scope") String scope);
+
+    /** 最近一次导入日期（yyyy-MM-dd），无数据返回 null。 */
+    String selectLatestImportDate();
+
+    /** 可筛选的导入日期（倒序）。 */
+    List<String> selectImportDates();
+
+    /** 可筛选的站点简称。 */
+    List<String> selectSiteCodes(@Param("importDate") String importDate,
+                                 @Param("scope") String scope);
+
+    /** 按导入日期删除，供同一天覆盖导入前重置。 */
+    int deleteByImportDate(@Param("importDate") Date importDate);
+
+    /** 基本信息表全部 seller_sku_site，导入时用于过滤。 */
+    List<String> selectSellerSkuSites();
+}

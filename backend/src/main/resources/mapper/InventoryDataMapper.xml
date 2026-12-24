@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.inventory.mapper.InventoryDataMapper">
+
+    <sql id="commonFilters">
+        <!-- 数据权限：运营角色只能看关联的基本信息表 amazon_data 中 operation 属于本账号的产品（全局产品对所有人可见） -->
+        <if test="scope != null and scope != ''">
+            AND EXISTS (
+                SELECT 1 FROM `amazon_data` sc
+                WHERE sc.`seller_sku_site` = d.`seller_sku_site`
+                  AND (sc.`operation` IS NULL OR TRIM(sc.`operation`) = '' OR TRIM(sc.`operation`) = #{scope})
+            )
+        </if>
+        <if test="importDate != null and importDate != ''">
+            AND d.`import_date` = #{importDate}
+        </if>
+        <if test="siteCode != null and siteCode != ''">
+            AND d.`site_code` = #{siteCode}
+        </if>
+        <if test="search != null and search != ''">
+            AND (
+                d.`seller_sku_site` LIKE CONCAT('%', #{search}, '%')
+                OR d.`seller_sku` LIKE CONCAT('%', #{search}, '%')
+                OR d.`sku` LIKE CONCAT('%', #{search}, '%')
+                OR d.`asin` LIKE CONCAT('%', #{search}, '%')
+                OR d.`group_name` LIKE CONCAT('%', #{search}, '%')
+                OR d.`sales_status` LIKE CONCAT('%', #{search}, '%')
+            )
+        </if>
+    </sql>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        FROM `amz_inventory_data` d
+        WHERE 1 = 1
+        <include refid="commonFilters"/>
+    </select>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT
+            d.`id`                     AS id,
+            d.`import_date`            AS importDate,
+            d.`seller_sku_site`        AS sellerSkuSite,
+            d.`site_code`              AS siteCode,
+            d.`site`                   AS site,
+            d.`group_name`             AS groupName,
+            d.`seller_sku`             AS sellerSku,
+            d.`sku`                    AS sku,
+            d.`asin`                   AS asin,
+            d.`channel`                AS channel,
+            d.`listing_status`         AS listingStatus,
+            d.`sales_3d`               AS sales3d,
+            d.`sales_7d`               AS sales7d,
+            d.`sales_15d`              AS sales15d,
+            d.`sales_30d`              AS sales30d,
+            d.`sales_60d`              AS sales60d,
+            d.`sales_90d`              AS sales90d,
+            d.`sales_amount_3d`        AS salesAmount3d,
+            d.`sales_amount_7d`        AS salesAmount7d,
+            d.`sales_amount_15d`       AS salesAmount15d,
+            d.`sales_amount_30d`       AS salesAmount30d,
+            d.`sales_amount_60d`       AS salesAmount60d,
+            d.`sales_amount_90d`       AS salesAmount90d,
+            d.`buyer_visits`           AS buyerVisits,
+            d.`sales_status`           AS salesStatus,
+            d.`age_0_90`               AS age0To90,
+            d.`age_91_180`             AS age91To180,
+            d.`age_181_270`            AS age181To270,
+            d.`age_271_365`            AS age271To365,
+            d.`age_365_plus_non_us_eu` AS age365PlusNonUsEu,
+            d.`age_366_455_us_eu`      AS age366To455UsEu,
+            d.`age_456_plus_us_eu`     AS age456PlusUsEu,
+            d.`total_inventory`        AS totalInventory,
+            d.`in_stock`               AS inStock,
+            d.`available`              AS available,
+            d.`unsellable`             AS unsellable,
+            d.`reserved`               AS reserved,
+            d.`in_transit`             AS inTransit,
+            d.`pending_order`          AS pendingOrder,
+            d.`purchase_cost`          AS purchaseCost
+        FROM `amz_inventory_data` d
+        WHERE 1 = 1
+        <include refid="commonFilters"/>
+        ORDER BY COALESCE(d.`total_inventory`, 0) DESC, d.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            COUNT(*) AS totalCount,
+            COUNT(DISTINCT d.`seller_sku_site`) AS skuCount,
+            COALESCE(SUM(d.`total_inventory`), 0) AS totalInventory,
+            COALESCE(SUM(d.`in_stock`), 0) AS inStock,
+            COALESCE(SUM(d.`available`), 0) AS available,
+            COALESCE(SUM(d.`unsellable`), 0) AS unsellable,
+            COALESCE(SUM(d.`reserved`), 0) AS reserved,
+            COALESCE(SUM(d.`in_transit`), 0) AS inTransit,
+            COALESCE(SUM(d.`pending_order`), 0) AS pendingOrder
+        FROM `amz_inventory_data` d
+        WHERE 1 = 1
+        <include refid="commonFilters"/>
+    </select>
+
+    <select id="selectLatestImportDate" resultType="string">
+        SELECT DATE_FORMAT(MAX(d.`import_date`), '%Y-%m-%d') FROM `amz_inventory_data` d
+    </select>
+
+    <select id="selectImportDates" resultType="string">
+        SELECT DISTINCT DATE_FORMAT(d.`import_date`, '%Y-%m-%d') AS `importDate`
+        FROM `amz_inventory_data` d
+        ORDER BY `importDate` DESC
+        LIMIT 90
+    </select>
+
+    <select id="selectSiteCodes" resultType="string">
+        SELECT DISTINCT d.`site_code`
+        FROM `amz_inventory_data` d
+        WHERE d.`site_code` IS NOT NULL AND d.`site_code` &lt;&gt; ''
+        <if test="importDate != null and importDate != ''">
+            AND d.`import_date` = #{importDate}
+        </if>
+        <if test="scope != null and scope != ''">
+            AND EXISTS (
+                SELECT 1 FROM `amazon_data` sc
+                WHERE sc.`seller_sku_site` = d.`seller_sku_site`
+                  AND (sc.`operation` IS NULL OR TRIM(sc.`operation`) = '' OR TRIM(sc.`operation`) = #{scope})
+            )
+        </if>
+        ORDER BY d.`site_code`
+    </select>
+
+    <delete id="deleteByImportDate">
+        DELETE FROM `amz_inventory_data` WHERE `import_date` = #{importDate}
+    </delete>
+
+    <select id="selectSellerSkuSites" resultType="string">
+        SELECT `seller_sku_site`
+        FROM `amazon_data`
+        WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` &lt;&gt; ''
+    </select>
+
+</mapper>

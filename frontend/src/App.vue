@@ -57,6 +57,19 @@ const stockGroups: MenuGroup[] = [
   },
 ]
 
+/** 二级菜单：库存管理 */
+const inventoryGroups: MenuGroup[] = [
+  {
+    index: 'inventory-manage',
+    label: '库存管理',
+    icon: 'I',
+    children: [
+      { index: '/inventory-list', label: '库存列表' },
+      { index: '/inventory-analysis', label: '库存分析' },
+    ],
+  },
+]
+
 /** 二级菜单：广告活动 */
 const adGroups: MenuGroup[] = [
   {
@@ -70,7 +83,7 @@ const adGroups: MenuGroup[] = [
   },
 ]
 
-const menuGroups: MenuGroup[] = [...followGroups, ...stockGroups, ...adGroups]
+const menuGroups: MenuGroup[] = [...followGroups, ...stockGroups, ...inventoryGroups, ...adGroups]
 
 const settingItems: MenuItem[] = [
   { index: '/settings/tag-groups', label: '标签组', permission: 'settings:write' },

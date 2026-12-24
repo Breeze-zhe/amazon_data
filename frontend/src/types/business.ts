@@ -382,3 +382,72 @@ export interface AdGroupPage {
   page_size: number
   total_pages: number
 }
+
+/** 库存列表（重点listing报告-导出销售作业Listing列表） */
+export interface InventoryRow {
+  id: number
+  importDate: string
+  sellerSkuSite: string
+  siteCode: string | null
+  site: string | null
+  groupName: string | null
+  sellerSku: string | null
+  sku: string | null
+  asin: string | null
+  channel: string | null
+  listingStatus: string | null
+  sales3d: number | null
+  sales7d: number | null
+  sales15d: number | null
+  sales30d: number | null
+  sales60d: number | null
+  sales90d: number | null
+  salesAmount3d: number | null
+  salesAmount7d: number | null
+  salesAmount15d: number | null
+  salesAmount30d: number | null
+  salesAmount60d: number | null
+  salesAmount90d: number | null
+  buyerVisits: number | null
+  salesStatus: string | null
+  age0To90: number | null
+  age91To180: number | null
+  age181To270: number | null
+  age271To365: number | null
+  age365PlusNonUsEu: number | null
+  age366To455UsEu: number | null
+  age456PlusUsEu: number | null
+  totalInventory: number | null
+  inStock: number | null
+  available: number | null
+  unsellable: number | null
+  reserved: number | null
+  inTransit: number | null
+  pendingOrder: number | null
+  purchaseCost: number | null
+}
+
+export interface InventorySummary {
+  totalCount: number
+  skuCount: number
+  totalInventory: number
+  inStock: number
+  available: number
+  unsellable: number
+  reserved: number
+  inTransit: number
+  pendingOrder: number
+}
+
+export interface InventoryPage {
+  rows: InventoryRow[]
+  summary: InventorySummary
+  filters: {
+    dates: string[]
+    siteCodes: string[]
+  }
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}

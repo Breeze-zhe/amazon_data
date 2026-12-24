@@ -67,6 +67,18 @@ const router = createRouter({
       meta: { title: '商品操作日志' },
     },
     {
+      path: '/inventory-list',
+      name: 'inventory-list',
+      component: () => import('@/views/InventoryListView.vue'),
+      meta: { title: '库存列表' },
+    },
+    {
+      path: '/inventory-analysis',
+      name: 'inventory-analysis',
+      component: () => import('@/views/PlaceholderView.vue'),
+      meta: { title: '库存分析' },
+    },
+    {
       path: '/ad-monitor',
       name: 'ad-monitor',
       component: () => import('@/views/AdMonitorView.vue'),
