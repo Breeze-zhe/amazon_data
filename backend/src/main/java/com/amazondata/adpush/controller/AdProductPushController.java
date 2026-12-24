@@ -60,17 +60,18 @@ public class AdProductPushController {
         return Result.ok(service.dashboard(mode, start, end, currency, portfolio, search, page, pageSize));
     }
 
-    @Operation(summary = "单个产品的广告组明细")
+    @Operation(summary = "单个基本链接（ASIN + 站点账号 + 国家/地区）的广告组明细")
     @GetMapping("/ad-groups")
     public Result<AdGroupPage> adGroups(@RequestParam String asin,
                                         @RequestParam String country,
+                                        @RequestParam(defaultValue = "") String site,
                                         @RequestParam(defaultValue = "") String start,
                                         @RequestParam(defaultValue = "") String end,
                                         @RequestParam(defaultValue = "") String currency,
                                         @RequestParam(defaultValue = "") String portfolio,
                                         @RequestParam(defaultValue = "1") int page,
                                         @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
-        return Result.ok(service.adGroups(asin, country, start, end, currency, portfolio, page, pageSize));
+        return Result.ok(service.adGroups(asin, country, site, start, end, currency, portfolio, page, pageSize));
     }
 
     @Operation(summary = "导入推广表文件夹（多个 xlsx/xls）")

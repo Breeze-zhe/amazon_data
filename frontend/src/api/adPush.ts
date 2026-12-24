@@ -42,6 +42,7 @@ export const fetchAdMonitorDashboard = (params: AdMonitorQuery) =>
 export interface AdGroupQuery {
   asin: string
   country: string
+  site?: string
   start?: string
   end?: string
   currency?: string

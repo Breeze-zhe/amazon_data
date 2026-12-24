@@ -153,23 +153,24 @@ public class AdProductPushServiceImpl implements AdProductPushService {
     }
 
     @Override
-    public AdGroupPage adGroups(String asin, String country, String start, String end, String currency,
-                                String portfolio, int page, int pageSize) {
+    public AdGroupPage adGroups(String asin, String country, String site, String start, String end,
+                                String currency, String portfolio, int page, int pageSize) {
         int current = Math.max(page, 1);
         int size = Math.min(Math.max(pageSize, 1), 200);
         String asinValue = trim(asin);
         String countryValue = trim(country);
+        String siteValue = trim(site);
         String startValue = trim(start);
         String endValue = trim(end);
         String currencyValue = trim(currency);
         String portfolioValue = trim(portfolio);
         String scope = CurrentUser.operationScope();
 
-        long total = mapper.countAdGroups(asinValue, countryValue, startValue, endValue,
+        long total = mapper.countAdGroups(asinValue, countryValue, siteValue, startValue, endValue,
                 currencyValue, portfolioValue, scope);
         List<Map<String, Object>> rows = total == 0
                 ? List.of()
-                : mapper.selectAdGroups(asinValue, countryValue, startValue, endValue,
+                : mapper.selectAdGroups(asinValue, countryValue, siteValue, startValue, endValue,
                                 currencyValue, portfolioValue, scope, size, (current - 1) * size).stream()
                         .map(RowValues::serializeRow)
                         .toList();

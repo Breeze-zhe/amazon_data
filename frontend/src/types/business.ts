@@ -339,6 +339,8 @@ export interface AdMonitorTrendPoint {
 export interface AdMonitorProductRow {
   asin: string
   country: string
+  /** 站点账号（基本信息表 amazon_data.site，与推广表 account_short 一致） */
+  site: string
   productName: string
   sellerSku: string
   currency: string

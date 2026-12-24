@@ -174,6 +174,73 @@ function formatMetricValue(value: number): string {
   return formatInt(value)
 }
 
+function parseDay(value: string): Date {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1))
+}
+
+function formatDay(date: Date): string {
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(date.getUTCDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+/** 生成所选时间范围内的完整周期桶：周维度按周期起始日每 7 天一个桶，月维度按月 */
+function periodBuckets(range: [string, string], currentMode: Mode, anchorWeekday: number): string[] {
+  const start = parseDay(range[0])
+  const end = parseDay(range[1])
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) return []
+  const buckets: string[] = []
+  if (currentMode === 'month') {
+    let year = start.getUTCFullYear()
+    let month = start.getUTCMonth()
+    const endKey = end.getUTCFullYear() * 12 + end.getUTCMonth()
+    while (year * 12 + month <= endKey && buckets.length < 240) {
+      buckets.push(`${year}-${String(month + 1).padStart(2, '0')}`)
+      month += 1
+      if (month > 11) {
+        month = 0
+        year += 1
+      }
+    }
+    return buckets
+  }
+  const offset = (start.getUTCDay() - anchorWeekday + 7) % 7
+  const aligned = new Date(start.getTime() - offset * 86400000)
+  for (let time = aligned.getTime(); time <= end.getTime() && buckets.length < 240; time += 7 * 86400000) {
+    buckets.push(formatDay(new Date(time)))
+  }
+  return buckets
+}
+
+function emptyTrendPoint(period: string): AdMonitorTrendPoint {
+  return { period, impressions: 0, clicks: 0, spend: 0, sales7d: 0, units7d: 0 }
+}
+
+/** 趋势数据按所选时间范围补齐每个周期（无数据的周期补 0），保证横轴与时间对应 */
+const trendSeries = computed<AdMonitorTrendPoint[]>(() => {
+  const data = trend.value
+  if (!data.length) return []
+  const range = dateRange.value
+  if (!range || !range[0] || !range[1]) return data
+  const anchorWeekday = mode.value === 'week' ? parseDay(data[0].period).getUTCDay() : 0
+  const buckets = periodBuckets(range, mode.value, anchorWeekday)
+  if (!buckets.length) return data
+  const keySet = new Set(buckets)
+  // 数据点不在桶网格内（极端情况）时直接返回原始数据，避免丢点
+  if (!data.every((item) => keySet.has(item.period))) return data
+  const map = new Map(data.map((item) => [item.period, item]))
+  return buckets.map((period) => map.get(period) ?? emptyTrendPoint(period))
+})
+
+/** 悬停提示里的周期文案：周维度显示周期区间，月维度显示月份 */
+function periodLabel(period: string): string {
+  if (mode.value === 'month') return period
+  const start = parseDay(period)
+  return `${period} ~ ${formatDay(new Date(start.getTime() + 6 * 86400000)).slice(5)}`
+}
+
 const chartData = computed(() => {
   const width = Math.max(chartWidth.value, 320)
   const padLeft = 62
@@ -184,7 +251,7 @@ const chartData = computed(() => {
   const plotHeight = chartHeight - padTop - padBottom
   const plotBottom = padTop + plotHeight
 
-  const rawPoints = trend.value.map((item) => ({
+  const rawPoints = trendSeries.value.map((item) => ({
     period: item.period,
     value: metricValue(item, trendMetric.value),
   }))
@@ -239,7 +306,7 @@ const tooltip = computed(() => {
   const point = hoverPoint.value
   if (!point) return { x: 0, y: 0 }
   let x = point.x + 12
-  if (x + 174 > chartWidth.value - 6) x = point.x - 174 - 12
+  if (x + 200 > chartWidth.value - 6) x = point.x - 200 - 12
   let y = point.y - 66
   if (y < 4) y = point.y + 14
   return { x, y }
@@ -254,7 +321,7 @@ function showXLabel(index: number): boolean {
 
 function xLabel(period: string): string {
   if (mode.value === 'month') return period
-  return trend.value.length <= 6 ? period : period.slice(5)
+  return trendSeries.value.length <= 6 ? period : period.slice(5)
 }
 
 // ----------------------------- 数据加载 -----------------------------
@@ -439,6 +506,7 @@ async function loadDetail() {
     const result: AdGroupPage = await fetchAdGroupDetail({
       asin: target.asin,
       country: target.country,
+      site: target.site,
       start: params.start,
       end: params.end,
       currency: target.currency || params.currency,
@@ -671,8 +739,8 @@ onBeforeUnmount(() => {
             />
           </g>
           <g v-if="hoverPoint" :transform="`translate(${tooltip.x}, ${tooltip.y})`" pointer-events="none">
-            <rect x="0" y="0" width="174" height="54" rx="6" fill="#fff" stroke="#e4e7ed" />
-            <text x="12" y="21" class="tip-period">{{ hoverPoint.period }}</text>
+            <rect x="0" y="0" width="200" height="54" rx="6" fill="#fff" stroke="#e4e7ed" />
+            <text x="12" y="21" class="tip-period">{{ periodLabel(hoverPoint.period) }}</text>
             <text x="12" y="41" class="tip-value">
               {{ activeMetricLabel }}：{{ formatMetricValue(hoverPoint.value) }}
             </text>
@@ -695,9 +763,9 @@ onBeforeUnmount(() => {
       >
         <el-table-column label="产品" min-width="230" fixed="left">
           <template #default="{ row }">
-            <div class="product-cell">
+            <div class="product-cell" :title="row.sellerSku ? `SKU：${row.sellerSku}` : ''">
               <div class="product-title">{{ row.asin }}·{{ row.country }}</div>
-              <div class="product-sub">{{ row.productName || '—' }}</div>
+              <div class="product-sub">{{ row.productName || '—' }} · {{ row.site || '—' }}</div>
             </div>
           </template>
         </el-table-column>
@@ -769,7 +837,8 @@ onBeforeUnmount(() => {
       destroy-on-close
     >
       <div v-if="detailTarget" class="dialog-sub">
-        {{ detailTarget.productName || '—' }} · {{ detailTarget.currency || '—' }}
+        {{ detailTarget.productName || '—' }} · 站点账号 {{ detailTarget.site || '—' }} ·
+        {{ detailTarget.currency || '—' }}
       </div>
       <el-alert
         v-if="detailError"

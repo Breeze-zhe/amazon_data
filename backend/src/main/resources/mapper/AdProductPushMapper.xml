@@ -101,22 +101,31 @@
     <!-- ============================================================ -->
 
     <!--
-      基本信息表按 asin + 国家/地区 去重（澳大利亚/澳州 统一为 澳洲），
-      保证一个 ASIN + 国家 只对应一条基本链接，关联广告表不会放大行数。
+      基本信息表按 asin + 站点账号(site) + 国家/地区 去重（澳大利亚/澳州 统一为 澳洲），
+      一个链接 = 基本信息表的一行（ASIN + 账号 + 站点），广告数据必须按
+      ad_asin + account_short(账号简称) + country 精确匹配到对应链接，
+      避免把同一 ASIN 在其它站点/账号的广告数据混进该链接。
+      用 STRAIGHT_JOIN 固定以广告表为驱动表、基本信息派生表为内表，
+      MySQL 会为派生表自动建 key，避免派生表先扫导致的慢查询。
     -->
     <sql id="basicJoin">
-        JOIN (
+        STRAIGHT_JOIN (
             SELECT
                 `asin`,
+                `site`,
                 CASE WHEN `country_name` IN ('澳大利亚', '澳州') THEN '澳洲' ELSE `country_name` END AS `country`,
                 MAX(`name`) AS `name`,
                 MAX(`seller_sku`) AS `seller_sku`,
                 MAX(`operation`) AS `operation`
             FROM `amazon_data`
             WHERE `asin` IS NOT NULL AND `asin` &lt;&gt; ''
-            GROUP BY `asin`,
+              AND `site` IS NOT NULL AND `site` &lt;&gt; ''
+            GROUP BY `asin`, `site`,
                      CASE WHEN `country_name` IN ('澳大利亚', '澳州') THEN '澳洲' ELSE `country_name` END
-        ) b ON b.`asin` = p.`ad_asin` AND b.`country` = p.`country`
+        ) b
+          ON b.`asin` = p.`ad_asin`
+         AND b.`site` = p.`account_short`
+         AND b.`country` = p.`country`
     </sql>
 
     <!-- 数据权限：运营只看基本信息表 operation 属于自己或未分配（全局）的产品 -->
@@ -127,16 +136,19 @@
     </sql>
 
     <!--
-      周期起始日：源表数据日期取文件名中的导出日期（每周六开始的一周，导出日
-      为周期开始日 + 9 天，例如 0BC-20261027.xlsx 对应 2026-10-18 ~ 10-24），
-      因此周期起始日 = stat_date - 9 天；日期筛选换算到 stat_date 以复用索引。
+      周期起始日：源表数据日期取文件名中的导出日期（每周日开始的一周，导出日
+      通常为周期开始日 + 9 天，例如 0BC-20261027.xlsx 对应 2026-10-18 ~ 10-24），
+      因此周期起始日 = stat_date - 9 天，再对齐到该周周日（个别导出日偏晚一天
+      的文件如 12-16 仍归入 12-06 这一周，避免同一周被拆成两个周期点）。
     -->
+    <sql id="periodStart">DATE_SUB(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY), INTERVAL ((WEEKDAY(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY)) + 1) % 7) DAY)</sql>
+
     <sql id="dashBaseFilters">
         <if test="start != null and start != ''">
-            AND p.`stat_date` &gt;= DATE_ADD(#{start}, INTERVAL 9 DAY)
+            AND <include refid="periodStart"/> &gt;= #{start}
         </if>
         <if test="end != null and end != ''">
-            AND p.`stat_date` &lt;= DATE_ADD(#{end}, INTERVAL 9 DAY)
+            AND <include refid="periodStart"/> &lt;= #{end}
         </if>
         <if test="currency != null and currency != ''">
             AND p.`currency` = #{currency}
@@ -161,8 +173,8 @@
 
     <select id="selectMetaRange" resultType="java.util.LinkedHashMap">
         SELECT
-            DATE_FORMAT(MIN(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY)), '%Y-%m-%d') AS minPeriod,
-            DATE_FORMAT(MAX(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY)), '%Y-%m-%d') AS maxPeriod
+            DATE_FORMAT(MIN(<include refid="periodStart"/>), '%Y-%m-%d') AS minPeriod,
+            DATE_FORMAT(MAX(<include refid="periodStart"/>), '%Y-%m-%d') AS maxPeriod
         FROM `amz_ad_product_push` p
         <include refid="basicJoin"/>
         WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
@@ -185,13 +197,16 @@
         <include refid="basicJoin"/>
         WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
           AND p.`portfolio_name` IS NOT NULL AND p.`portfolio_name` &lt;&gt; ''
+        <if test="currency != null and currency != ''">
+            AND p.`currency` = #{currency}
+        </if>
         <include refid="scopeFilter"/>
         ORDER BY p.`portfolio_name`
     </select>
 
     <select id="selectDashboardSummary" resultType="java.util.LinkedHashMap">
         SELECT
-            COUNT(DISTINCT p.`ad_asin`, p.`country`, p.`currency`) AS productCount,
+            COUNT(DISTINCT p.`ad_asin`, p.`country`, p.`currency`, b.`site`) AS productCount,
             COALESCE(SUM(p.`impressions`), 0) AS impressions,
             COALESCE(SUM(p.`clicks`), 0) AS clicks,
             COALESCE(SUM(p.`spend`), 0) AS spend,
@@ -213,7 +228,7 @@
             WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
             <include refid="dashBaseFilters"/>
             <include refid="dashSearch"/>
-            GROUP BY p.`ad_asin`, p.`country`, p.`currency`
+            GROUP BY p.`ad_asin`, p.`country`, p.`currency`, b.`site`
         ) t
     </select>
 
@@ -221,6 +236,7 @@
         SELECT
             p.`ad_asin`             AS asin,
             p.`country`             AS country,
+            COALESCE(b.`site`, '')  AS site,
             COALESCE(b.`name`, '')  AS productName,
             COALESCE(b.`seller_sku`, '') AS sellerSku,
             p.`currency`            AS currency,
@@ -234,7 +250,7 @@
         WHERE p.`ad_asin` IS NOT NULL AND p.`ad_asin` &lt;&gt; ''
         <include refid="dashBaseFilters"/>
         <include refid="dashSearch"/>
-        GROUP BY p.`ad_asin`, p.`country`, p.`currency`, b.`name`, b.`seller_sku`
+        GROUP BY p.`ad_asin`, p.`country`, p.`currency`, b.`site`, b.`name`, b.`seller_sku`
         ORDER BY SUM(p.`spend`) DESC, p.`ad_asin` ASC, p.`country` ASC
         LIMIT #{limit} OFFSET #{offset}
     </select>
@@ -243,10 +259,10 @@
         SELECT
             <choose>
                 <when test="mode == 'month'">
-                    DATE_FORMAT(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY), '%Y-%m') AS period
+                    DATE_FORMAT(<include refid="periodStart"/>, '%Y-%m') AS period
                 </when>
                 <otherwise>
-                    DATE_FORMAT(DATE_SUB(p.`stat_date`, INTERVAL 9 DAY), '%Y-%m-%d') AS period
+                    DATE_FORMAT(<include refid="periodStart"/>, '%Y-%m-%d') AS period
                 </otherwise>
             </choose>,
             COALESCE(SUM(p.`impressions`), 0) AS impressions,
@@ -271,6 +287,7 @@
             <include refid="basicJoin"/>
             WHERE p.`ad_asin` = #{asin}
               AND p.`country` = #{country}
+              AND p.`account_short` = #{site}
             <include refid="dashBaseFilters"/>
             GROUP BY p.`portfolio_name`, p.`campaign_name`, p.`ad_group_name`, p.`currency`
         ) t
@@ -291,6 +308,7 @@
         <include refid="basicJoin"/>
         WHERE p.`ad_asin` = #{asin}
           AND p.`country` = #{country}
+          AND p.`account_short` = #{site}
         <include refid="dashBaseFilters"/>
         GROUP BY p.`portfolio_name`, p.`campaign_name`, p.`ad_group_name`, p.`currency`
         ORDER BY SUM(p.`spend`) DESC, p.`ad_group_name` ASC

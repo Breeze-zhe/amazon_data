@@ -27,6 +27,6 @@ public interface AdProductPushService {
                                  String portfolio, String search, int page, int pageSize);
 
     /** 单个产品（ASIN + 国家/地区）的广告组明细。 */
-    AdGroupPage adGroups(String asin, String country, String start, String end, String currency,
+    AdGroupPage adGroups(String asin, String country, String site, String start, String end, String currency,
                          String portfolio, int page, int pageSize);
 }

@@ -61,7 +61,7 @@ public interface AdProductPushMapper {
                                                @Param("search") String search,
                                                @Param("scope") String scope);
 
-    /** 产品广告明细条数（按 ASIN + 国家/地区 + 币种 分组）。 */
+    /** 产品广告明细条数（按基本链接 ASIN + 站点账号 + 国家/地区 + 币种 分组）。 */
     long countProducts(@Param("start") String start,
                        @Param("end") String end,
                        @Param("currency") String currency,
@@ -69,7 +69,7 @@ public interface AdProductPushMapper {
                        @Param("search") String search,
                        @Param("scope") String scope);
 
-    /** 产品广告明细分页：关联基本信息表取产品名称，按 ASIN + 国家/地区 + 币种 汇总。 */
+    /** 产品广告明细分页：关联基本信息表（ASIN + 站点账号 + 国家/地区）取产品名称/SKU，按基本链接汇总。 */
     List<Map<String, Object>> selectProductRows(@Param("start") String start,
                                                 @Param("end") String end,
                                                 @Param("currency") String currency,
@@ -88,18 +88,20 @@ public interface AdProductPushMapper {
                                           @Param("search") String search,
                                           @Param("scope") String scope);
 
-    /** 单个产品的广告组明细条数。 */
+    /** 单个基本链接（ASIN + 站点账号 + 国家/地区）的广告组明细条数。 */
     long countAdGroups(@Param("asin") String asin,
                        @Param("country") String country,
+                       @Param("site") String site,
                        @Param("start") String start,
                        @Param("end") String end,
                        @Param("currency") String currency,
                        @Param("portfolio") String portfolio,
                        @Param("scope") String scope);
 
-    /** 单个产品的广告组明细分页：按广告组合 + 广告活动 + 广告组 + 币种 汇总。 */
+    /** 单个基本链接的广告组明细分页：按广告组合 + 广告活动 + 广告组 + 币种 汇总。 */
     List<Map<String, Object>> selectAdGroups(@Param("asin") String asin,
                                              @Param("country") String country,
+                                             @Param("site") String site,
                                              @Param("start") String start,
                                              @Param("end") String end,
                                              @Param("currency") String currency,
