@@ -10,6 +10,7 @@ import com.amazondata.shipment.dto.ShipmentImportResult;
 import com.amazondata.shipment.dto.ShipmentPage;
 import com.amazondata.shipment.mapper.ShipmentOrderMapper;
 import com.amazondata.shipment.service.ShipmentOrderService;
+import com.amazondata.shipment.service.ShipmentArrivalSynchronizer;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -88,10 +89,13 @@ public class ShipmentOrderServiceImpl implements ShipmentOrderService {
 
     private final ShipmentOrderMapper mapper;
     private final JdbcTemplate jdbcTemplate;
+    private final ShipmentArrivalSynchronizer arrivalSynchronizer;
 
-    public ShipmentOrderServiceImpl(ShipmentOrderMapper mapper, JdbcTemplate jdbcTemplate) {
+    public ShipmentOrderServiceImpl(ShipmentOrderMapper mapper, JdbcTemplate jdbcTemplate,
+                                    ShipmentArrivalSynchronizer arrivalSynchronizer) {
         this.mapper = mapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.arrivalSynchronizer = arrivalSynchronizer;
     }
 
     @Override
@@ -250,6 +254,8 @@ public class ShipmentOrderServiceImpl implements ShipmentOrderService {
         // 全量覆盖：先清空再写入
         int deleted = mapper.deleteAll();
         int inserted = rows.isEmpty() ? 0 : DynamicSql.insertRows(jdbcTemplate, TABLE, rows);
+        // 写入后按最新备货表时效字段重算到货日与在途天数
+        int arrivalUpdated = arrivalSynchronizer.syncFromStock();
 
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("total_rows", totalRows);
@@ -258,6 +264,7 @@ public class ShipmentOrderServiceImpl implements ShipmentOrderService {
         stats.put("skipped_unmatched_rows", skippedUnmatched);
         stats.put("skipped_missing_sku", skippedMissingSku);
         stats.put("shipment_count", shipmentNos.size());
+        stats.put("arrival_updated_rows", arrivalUpdated);
 
         String message = String.format(
                 "发运单导入完成：读取 %d 行，匹配基本信息表入库 %d 行（%d 个发运单号），未匹配过滤 %d 行，缺少关键字段 %d 行",

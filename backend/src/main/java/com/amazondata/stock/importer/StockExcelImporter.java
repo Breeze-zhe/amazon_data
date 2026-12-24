@@ -6,6 +6,7 @@ import com.amazondata.common.ExcelSupport;
 import com.amazondata.common.RowValues;
 import com.amazondata.stock.dto.StockImportResult;
 import com.amazondata.stock.mapper.StockDataMapper;
+import com.amazondata.shipment.service.ShipmentArrivalSynchronizer;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -56,7 +57,8 @@ public class StockExcelImporter {
             "weightedSales", "supportDays", "sellableDays", "predictedDailySales",
             "predictedSupportDays", "avgLeadTime", "adjustedSupportDays",
             "grossWeight", "boxQuantity", "boxWeight", "minOrderQuantity",
-            "statusDays", "seaQuantity", "airQuantity");
+            "statusDays", "seaQuantity", "airQuantity",
+            "airArrivalDays", "fastSeaArrivalDays", "expressArrivalDays");
 
     /** camelCase → snake_case 数据库列 */
     private static final Map<String, String> FIELD_TO_COLUMN = new LinkedHashMap<>();
@@ -95,6 +97,9 @@ public class StockExcelImporter {
         HEADER_TO_FIELD.put("销售预判加权日均销量", "predictedDailySales");
         HEADER_TO_FIELD.put("交期均值", "avgLeadTime");
         HEADER_TO_FIELD.put("头程配送方式", "firstLegMethod");
+        HEADER_TO_FIELD.put("空运到货天数", "airArrivalDays");
+        HEADER_TO_FIELD.put("快海到货天数", "fastSeaArrivalDays");
+        HEADER_TO_FIELD.put("快递到货天数", "expressArrivalDays");
 
         // ---- 备货建议 ----
         HEADER_TO_FIELD.put("销售判断是否运营", "salesJudgeOperation");
@@ -144,6 +149,9 @@ public class StockExcelImporter {
         FIELD_TO_COLUMN.put("predictedSupportDays", "predicted_support_days");
         FIELD_TO_COLUMN.put("avgLeadTime", "avg_lead_time");
         FIELD_TO_COLUMN.put("firstLegMethod", "first_leg_method");
+        FIELD_TO_COLUMN.put("airArrivalDays", "air_arrival_days");
+        FIELD_TO_COLUMN.put("fastSeaArrivalDays", "fast_sea_arrival_days");
+        FIELD_TO_COLUMN.put("expressArrivalDays", "express_arrival_days");
         FIELD_TO_COLUMN.put("salesJudgeOperation", "sales_judge_operation");
         FIELD_TO_COLUMN.put("stockingMethod", "stocking_method");
         FIELD_TO_COLUMN.put("stockQuantity", "stock_quantity");
@@ -164,10 +172,13 @@ public class StockExcelImporter {
 
     private final StockDataMapper mapper;
     private final JdbcTemplate jdbcTemplate;
+    private final ShipmentArrivalSynchronizer shipmentArrivalSynchronizer;
 
-    public StockExcelImporter(StockDataMapper mapper, JdbcTemplate jdbcTemplate) {
+    public StockExcelImporter(StockDataMapper mapper, JdbcTemplate jdbcTemplate,
+                              ShipmentArrivalSynchronizer shipmentArrivalSynchronizer) {
         this.mapper = mapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.shipmentArrivalSynchronizer = shipmentArrivalSynchronizer;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -308,6 +319,9 @@ public class StockExcelImporter {
             inserted = DynamicSql.insertRows(jdbcTemplate, TABLE, rows);
         }
 
+        // 备货表导入完成后，按最新备货时效字段重算发运单的到货日与在途天数
+        int shipmentUpdated = shipmentArrivalSynchronizer.syncFromStock();
+
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("total_rows", totalRows);
         stats.put("inserted_rows", inserted);
@@ -315,8 +329,10 @@ public class StockExcelImporter {
         stats.put("skipped_missing_sku", skippedMissingSku);
         stats.put("skipped_empty_rows", skippedEmptyRows);
         stats.put("unmatched_products", unmatched);
+        stats.put("shipment_updated_rows", shipmentUpdated);
 
-        String message = String.format("已导入 %s（%s）：写入 %d 条", weekLabel, stockDate, inserted);
+        String message = String.format("已导入 %s（%s）：写入 %d 条，更新发运单到货时间 %d 条",
+                weekLabel, stockDate, inserted, shipmentUpdated);
         return new StockImportResult(stats, missingHeaders, stockDate.toString(), message);
     }
 

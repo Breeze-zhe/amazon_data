@@ -68,7 +68,8 @@
             s.`shipment_status`        AS shipmentStatus,
             s.`shipment_date`          AS shipmentDate,
             s.`arrival_date`           AS arrivalDate,
-            CASE WHEN s.`shipment_date` IS NULL OR s.`arrival_date` IS NULL THEN NULL
+            CASE WHEN s.`in_transit_days` IS NOT NULL THEN s.`in_transit_days`
+                 WHEN s.`shipment_date` IS NULL OR s.`arrival_date` IS NULL THEN NULL
                  ELSE GREATEST(DATEDIFF(s.`arrival_date`, s.`shipment_date`), 0) END AS inTransitDays,
             s.`listing_time`           AS listingTime,
             s.`source_create_time`     AS sourceCreateTime,
