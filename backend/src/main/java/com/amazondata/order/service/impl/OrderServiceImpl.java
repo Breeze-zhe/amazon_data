@@ -207,12 +207,21 @@ public class OrderServiceImpl implements OrderService {
         for (Map<String, Object> record : mapper.selectDailyTotals(start, end)) {
             daily.put(dateText(record.get("order_day")), RowValues.intValue(record.get("quantity"), 0));
         }
+        // 每日销售额（USD）= 订单量 × 基本信息表链接价格（按 asin_site 匹配）
+        Map<String, java.math.BigDecimal> dailySales = new LinkedHashMap<>();
+        for (Map<String, Object> record : mapper.selectDailySales(start, end)) {
+            java.math.BigDecimal sales = RowValues.decimal(RowValues.text(record.get("sales")));
+            dailySales.put(dateText(record.get("order_day")),
+                    (sales == null ? java.math.BigDecimal.ZERO : sales)
+                            .setScale(2, java.math.RoundingMode.HALF_UP));
+        }
 
         List<Map<String, Object>> points = new ArrayList<>();
         for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("date", day.toString());
             point.put("orders", daily.getOrDefault(day.toString(), 0));
+            point.put("sales", dailySales.getOrDefault(day.toString(), java.math.BigDecimal.ZERO));
             points.add(point);
         }
         long total = points.stream().mapToLong(point -> ((Integer) point.get("orders")).longValue()).sum();
@@ -221,6 +230,7 @@ public class OrderServiceImpl implements OrderService {
         return new OrderOverview(
                 yesterday.toString(),
                 daily.getOrDefault(yesterday.toString(), 0),
+                dailySales.getOrDefault(yesterday.toString(), java.math.BigDecimal.ZERO),
                 latest == null ? null : latest.toString(),
                 start.toString(),
                 end.toString(),

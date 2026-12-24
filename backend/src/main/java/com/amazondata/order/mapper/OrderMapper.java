@@ -54,6 +54,13 @@ public interface OrderMapper {
     List<Map<String, Object>> selectDailyTotals(@Param("start") LocalDate start,
                                                @Param("end") LocalDate end);
 
+    /**
+     * 数据概览：区间内每日销售额（USD）= 订单量 × 基本信息表链接价格。
+     * 订单按 amz_order_asin_day.asin_site 匹配 amazon_data.asin_site 取 price，元素为 {order_day, sales}。
+     */
+    List<Map<String, Object>> selectDailySales(@Param("start") LocalDate start,
+                                               @Param("end") LocalDate end);
+
     List<String> selectKnownAsinCountries();
 
     /** ASIN → 中文国家名（多行，同 ASIN 多国家时优先取启用中的），用于补齐订单 Excel 中未填国家的行。 */

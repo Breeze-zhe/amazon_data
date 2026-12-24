@@ -107,6 +107,23 @@
         ORDER BY `order_day`
     </select>
 
+    <!-- 数据概览：区间内每日销售额（USD）= 订单包裹数 × 链接价格，按 asin_site 匹配基本信息表 -->
+    <select id="selectDailySales" resultType="java.util.LinkedHashMap">
+        SELECT o.`order_day`,
+               ROUND(COALESCE(SUM(o.`package_count` * COALESCE(p.`price`, 0)), 0), 2) AS sales
+        FROM `amz_order_asin_day` o
+        LEFT JOIN (
+            SELECT `asin_site`, MAX(`price`) AS `price`
+            FROM `amazon_data`
+            WHERE `asin_site` IS NOT NULL AND `asin_site` &lt;&gt; ''
+              AND `price` IS NOT NULL
+            GROUP BY `asin_site`
+        ) p ON p.`asin_site` = o.`asin_site`
+        WHERE o.`order_day` BETWEEN #{start} AND #{end}
+        GROUP BY o.`order_day`
+        ORDER BY o.`order_day`
+    </select>
+
     <select id="selectKnownAsinCountries" resultType="string">
         SELECT DISTINCT `asin_country` FROM `amazon_data` WHERE `asin_country` IS NOT NULL
     </select>

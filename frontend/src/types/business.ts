@@ -202,11 +202,13 @@ export interface OrderFilters {
 export interface OrderOverviewPoint {
   date: string
   orders: number
+  sales: number
 }
 
 export interface OrderOverview {
   yesterday: string
   yesterday_orders: number
+  yesterday_sales: number
   latest_day: string | null
   start_date: string
   end_date: string

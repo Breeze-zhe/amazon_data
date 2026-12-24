@@ -41,6 +41,7 @@ const sections = reactive<Section[]>([
     label: '订单',
     cards: [
       { key: 'yesterday_orders', label: '昨日订单量', hint: 'amz_order_asin_day 昨日包裹数合计', view: '/order-data', value: 0 },
+      { key: 'yesterday_sales', label: '昨日销售额', hint: '昨日订单量 × 基本信息表对应链接价格（USD）', view: '/order-data', value: 0 },
     ],
   },
   {
@@ -96,6 +97,7 @@ async function loadOverview() {
       ...(day.summary ?? {}),
       ...(stock.summary ?? {}),
       yesterday_orders: order.yesterday_orders ?? 0,
+      yesterday_sales: order.yesterday_sales ?? 0,
     })
     dayDate.value = day.date || ''
     stockDate.value = stock.date || ''
@@ -122,14 +124,14 @@ async function openCard(card: Card) {
   }
 }
 
-/** 近 30 天订单柱状图几何。 */
+/** 近 30 天订单柱状图 + 销售额折线图几何（双 Y 轴：左轴订单量，右轴销售额 USD）。 */
 const orderChart = computed(() => {
   const points = orderOverview.value?.points ?? []
   if (!points.length) return null
 
   const width = 760
   const height = 240
-  const padding = { top: 16, right: 12, bottom: 30, left: 44 }
+  const padding = { top: 16, right: 56, bottom: 30, left: 44 }
   const plotWidth = width - padding.left - padding.right
   const plotHeight = height - padding.top - padding.bottom
 
@@ -139,16 +141,27 @@ const orderChart = computed(() => {
   const top = step * 4
   const ticks = [0, step, step * 2, step * 3, top].filter((v) => v <= top)
 
+  const salesValues = points.map((p) => Number(p.sales ?? 0))
+  const salesMax = Math.max(...salesValues, 0)
+  const salesStep = salesMax > 0 ? niceStep(salesMax / 4) : 1
+  const salesTop = salesMax > 0 ? salesStep * 4 : 1
+  const salesTicks = salesMax > 0
+    ? [0, salesStep, salesStep * 2, salesStep * 3, salesTop].filter((v) => v <= salesTop)
+    : [0]
+
   const slot = plotWidth / points.length
   const barWidth = Math.max(Math.min(slot * 0.62, 18), 3)
   const yAt = (value: number) => padding.top + plotHeight - (value / top) * plotHeight
+  const ySalesAt = (value: number) => padding.top + plotHeight - (value / salesTop) * plotHeight
 
   const bars = points.map((point, index) => {
     const x = padding.left + slot * index + (slot - barWidth) / 2
     const y = yAt(point.orders)
+    const sales = Number(point.sales ?? 0)
     return {
       date: point.date,
       orders: point.orders,
+      sales,
       x,
       y,
       width: barWidth,
@@ -159,16 +172,52 @@ const orderChart = computed(() => {
     }
   })
 
+  const linePoints = points.map((point, index) => ({
+    date: point.date,
+    sales: Number(point.sales ?? 0),
+    x: padding.left + slot * index + slot / 2,
+    y: ySalesAt(Number(point.sales ?? 0)),
+  }))
+  const salesPath = linePoints
+    .map((pt, index) => `${index === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+    .join(' ')
+  const totalSales = salesValues.reduce((sum, value) => sum + value, 0)
+
   return {
     width,
     height,
     padding,
     baseline: padding.top + plotHeight,
     ticks: ticks.map((value) => ({ value, y: yAt(value) })),
+    salesTicks: salesTicks.map((value) => ({
+      value,
+      label: value >= 1000 ? `$${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}k` : `$${value}`,
+      y: ySalesAt(value),
+    })),
     bars,
+    linePoints,
+    salesPath,
+    totalSales,
+    hasSales: salesMax > 0,
     peak: Math.max(...points.map((p) => p.orders)),
   }
 })
+
+/** 把最大值切成 1/2/5×10^n 的「好看」刻度。 */
+function niceStep(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return 1
+  const exponent = Math.floor(Math.log10(value))
+  const base = Math.pow(10, exponent)
+  const fraction = value / base
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10
+  return nice * base
+}
+
+function money(value: unknown) {
+  const num = Number(value ?? 0)
+  if (!Number.isFinite(num)) return '$0.00'
+  return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
 
 const yesterdayText = computed(() => {
   const value = orderOverview.value?.yesterday_orders
@@ -211,9 +260,12 @@ onMounted(() => {
           @click="openCard(card)"
         >
           <span class="card-label">{{ card.label }}</span>
-          <span class="card-value">{{ card.value }}</span>
-          <span v-if="section.key === 'order'" class="card-hint">
+          <span class="card-value">{{ card.key === 'yesterday_sales' ? money(card.value) : card.value }}</span>
+          <span v-if="section.key === 'order' && card.key === 'yesterday_orders'" class="card-hint">
             昨日（{{ orderOverview?.yesterday ?? '—' }}）共 {{ yesterdayText }} 单
+          </span>
+          <span v-else-if="section.key === 'order' && card.key === 'yesterday_sales'" class="card-hint">
+            昨日（{{ orderOverview?.yesterday ?? '—' }}）销售额（USD）
           </span>
           <span v-else class="card-hint">{{ card.hint }}</span>
         </button>
@@ -221,10 +273,14 @@ onMounted(() => {
 
       <div v-if="section.key === 'order' && orderChart" class="order-chart">
         <div class="chart-head">
-          <span class="chart-title">近 30 天订单量</span>
-          <span class="chart-meta">合计 {{ orderOverview?.total_orders ?? 0 }} 单 · 单日最高 {{ orderChart.peak }} 单</span>
+          <span class="chart-title">
+            近 30 天订单量与销售额
+            <span class="legend"><i class="legend-bar"></i>订单量（左轴）</span>
+            <span class="legend"><i class="legend-line"></i>销售额 USD（右轴）</span>
+          </span>
+          <span class="chart-meta">合计 {{ orderOverview?.total_orders ?? 0 }} 单 · 销售额 {{ money(orderChart.totalSales) }} · 单日最高 {{ orderChart.peak }} 单</span>
         </div>
-        <svg :viewBox="`0 0 ${orderChart.width} ${orderChart.height}`" class="bar-chart" role="img" aria-label="近 30 天订单量柱状图">
+        <svg :viewBox="`0 0 ${orderChart.width} ${orderChart.height}`" class="bar-chart" role="img" aria-label="近 30 天订单量与销售额图">
           <g v-for="tick in orderChart.ticks" :key="`t-${tick.value}`">
             <line
               :x1="orderChart.padding.left"
@@ -242,6 +298,16 @@ onMounted(() => {
             >{{ tick.value }}</text>
           </g>
 
+          <g v-for="tick in orderChart.salesTicks" :key="`s-${tick.value}`">
+            <text
+              :x="orderChart.width - orderChart.padding.right + 8"
+              :y="tick.y + 4"
+              text-anchor="start"
+              fill="#d98324"
+              font-size="11"
+            >{{ tick.label }}</text>
+          </g>
+
           <g v-for="bar in orderChart.bars" :key="bar.date">
             <rect
               :x="bar.x"
@@ -252,7 +318,7 @@ onMounted(() => {
               fill="#2f9e6e"
               opacity="0.88"
             >
-              <title>{{ bar.date }}：{{ bar.orders }} 单</title>
+              <title>{{ bar.date }}：{{ bar.orders }} 单 · 销售额 {{ money(bar.sales) }}</title>
             </rect>
             <text
               v-if="bar.showLabel"
@@ -262,6 +328,30 @@ onMounted(() => {
               fill="#909399"
               font-size="10"
             >{{ bar.label }}</text>
+          </g>
+
+          <path
+            v-if="orderChart.hasSales"
+            :d="orderChart.salesPath"
+            fill="none"
+            stroke="#d98324"
+            stroke-width="2"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          />
+          <g v-if="orderChart.hasSales">
+            <circle
+              v-for="pt in orderChart.linePoints"
+              :key="`pt-${pt.date}`"
+              :cx="pt.x"
+              :cy="pt.y"
+              r="2.2"
+              fill="#fff"
+              stroke="#d98324"
+              stroke-width="1.5"
+            >
+              <title>{{ pt.date }}：销售额 {{ money(pt.sales) }}</title>
+            </circle>
           </g>
 
           <line
@@ -415,8 +505,36 @@ onMounted(() => {
 }
 
 .chart-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
   font-size: 13px;
   color: #606266;
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #909399;
+  font-weight: 400;
+}
+
+.legend-bar {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(47, 158, 110, 0.88);
+}
+
+.legend-line {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid #d98324;
 }
 
 .chart-meta {
