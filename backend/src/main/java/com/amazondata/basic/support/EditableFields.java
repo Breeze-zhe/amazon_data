@@ -2,6 +2,8 @@ package com.amazondata.basic.support;
 
 import com.amazondata.common.BizException;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
@@ -22,6 +24,11 @@ public final class EditableFields {
     public static final Map<String, String> TAG_FIELDS = new LinkedHashMap<>();
 
     public static final Set<String> DATE_FIELDS = Set.of("select_date", "obsolete_date");
+
+    /** 金额字段（DECIMAL(10,2)），可编辑，空值表示清空 */
+    public static final Set<String> DECIMAL_FIELDS = Set.of("price");
+
+    private static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
 
     public static final Set<String> EDITABLE_FIELDS = new LinkedHashSet<>();
 
@@ -46,6 +53,7 @@ public final class EditableFields {
 
         EDITABLE_FIELDS.addAll(TEXT_LIMITS.keySet());
         EDITABLE_FIELDS.addAll(DATE_FIELDS);
+        EDITABLE_FIELDS.addAll(DECIMAL_FIELDS);
         EDITABLE_FIELDS.add("status");
         EDITABLE_FIELDS.addAll(TAG_FIELDS.keySet());
     }
@@ -76,6 +84,8 @@ public final class EditableFields {
                 normalized.put(field, normalizeText(field, value, TEXT_LIMITS.get(field)));
             } else if (DATE_FIELDS.contains(field)) {
                 normalized.put(field, normalizeDate(field, value));
+            } else if (DECIMAL_FIELDS.contains(field)) {
+                normalized.put(field, normalizeDecimal(field, value));
             } else if ("status".equals(field)) {
                 normalized.put(field, normalizeInteger(field, value, Set.of(0, 1)));
             } else if (TAG_FIELDS.containsKey(field)) {
@@ -97,6 +107,42 @@ public final class EditableFields {
             throw BizException.badRequest(field + " 最多 " + limit + " 个字符");
         }
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 金额字段归一化为两位小数的数值；空串 / null 表示清空（入库 NULL）。
+     *
+     * <p>兼容前端数字或字符串提交，允许带 ¥ / ￥ / $ / 千分位 / 「元」的文本。</p>
+     */
+    private static BigDecimal normalizeDecimal(String field, Object value) {
+        if (value == null) {
+            return null;
+        }
+        BigDecimal parsed;
+        if (value instanceof BigDecimal decimal) {
+            parsed = decimal;
+        } else if (value instanceof Number number) {
+            parsed = new BigDecimal(number.toString());
+        } else if (value instanceof String text) {
+            String cleaned = text.trim().replaceAll("[¥￥$,\\s元]", "");
+            if (cleaned.isEmpty()) {
+                return null;
+            }
+            try {
+                parsed = new BigDecimal(cleaned);
+            } catch (NumberFormatException ex) {
+                throw BizException.badRequest(field + " 必须是数字或空值");
+            }
+        } else {
+            throw BizException.badRequest(field + " 必须是数字或空值");
+        }
+        if (parsed.signum() < 0) {
+            throw BizException.badRequest(field + " 不能为负数");
+        }
+        if (parsed.compareTo(MAX_PRICE) > 0) {
+            throw BizException.badRequest(field + " 超出允许范围（最大 " + MAX_PRICE + "）");
+        }
+        return parsed.setScale(2, RoundingMode.HALF_UP);
     }
 
     private static String normalizeDate(String field, Object value) {

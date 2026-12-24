@@ -7,7 +7,7 @@
         a.`country_name`, a.`product_status`, a.`inventory_status`, a.`ad_status`, a.`promotion_status`,
         a.`title`, a.`point`, a.`senior_a`, a.`group`, a.`select_date`, a.`obsolete_date`,
         a.`status`, a.`remark`, a.`deal`, a.`deal_date`, a.`deal_end_date`, a.`asin_country`,
-        a.`link`, a.`stock_remark`
+        a.`link`, a.`stock_remark`, a.`price`
     </sql>
 
     <sql id="searchFilter">

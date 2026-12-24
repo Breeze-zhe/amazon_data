@@ -22,7 +22,7 @@ interface Column {
 interface EditField {
   key: string
   label: string
-  type: 'text' | 'textarea' | 'date' | 'select' | 'tag-select'
+  type: 'text' | 'textarea' | 'date' | 'select' | 'tag-select' | 'price'
   maxlength?: number
 }
 
@@ -34,6 +34,7 @@ const columns: Column[] = [
   { key: 'asin', label: 'ASIN', width: 120 },
   { key: 'link', label: '商品链接', width: 92 },
   { key: 'country_name', label: '国家', width: 80 },
+  { key: 'price', label: '价格', width: 96 },
   { key: 'product_status', label: '产品状态', width: 116 },
   { key: 'inventory_status', label: '库存状态', width: 116 },
   { key: 'ad_status', label: '广告状态', width: 116 },
@@ -51,6 +52,7 @@ const detailFields: Column[] = [
   { key: 'seller_sku', label: 'Seller SKU' },
   { key: 'country', label: '国家简称' },
   { key: 'country_name', label: '国家' },
+  { key: 'price', label: '价格' },
   { key: 'group', label: '小组' },
   { key: 'asin_country', label: 'ASIN+国家' },
   { key: 'status', label: 'Status' },
@@ -72,6 +74,7 @@ const editFields: EditField[] = [
   { key: 'name', label: '产品', type: 'text', maxlength: 255 },
   { key: 'seller_sku', label: 'Seller SKU', type: 'text', maxlength: 50 },
   { key: 'country_name', label: '国家', type: 'text', maxlength: 50 },
+  { key: 'price', label: '价格', type: 'price' },
   { key: 'product_status', label: '产品状态', type: 'tag-select' },
   { key: 'inventory_status', label: '库存状态', type: 'tag-select' },
   { key: 'ad_status', label: '广告状态', type: 'tag-select' },
@@ -135,6 +138,17 @@ let searchTimer: number | undefined
 function tableCellText(value: unknown, fallback = '暂无') {
   const text = String(value ?? '').trim()
   return text === '' ? fallback : text
+}
+
+function priceText(value: unknown) {
+  const text = String(value ?? '').trim()
+  if (text === '') return '暂无'
+  const num = Number(text)
+  return Number.isFinite(num) ? num.toFixed(2) : text
+}
+
+function onPriceInput(field: string, value: number | null | undefined) {
+  editForm[field] = value === null || value === undefined || Number.isNaN(value) ? '' : String(value)
 }
 
 function statusTag(row: Row, key: string) {
@@ -275,10 +289,19 @@ async function saveEdit() {
   if (!editRow.value || editSaving.value) return
   const payload: Record<string, unknown> = {}
   editFields.forEach((field) => {
-    const next = editForm[field.key] ?? ''
-    const original = editRow.value?.[field.key] ?? ''
-    if (String(next) !== String(original)) {
-      payload[field.key] = next
+    const nextRaw = editForm[field.key] ?? ''
+    const rawOriginal = editRow.value?.[field.key]
+    const original = rawOriginal === null || rawOriginal === undefined ? '' : String(rawOriginal)
+    if (field.key === 'price') {
+      const next = nextRaw.trim()
+      const orig = original.trim()
+      if (next === '' && orig === '') return
+      if (next !== '' && orig !== '' && Number(next) === Number(orig)) return
+      payload[field.key] = next === '' ? null : next
+      return
+    }
+    if (String(nextRaw) !== original) {
+      payload[field.key] = nextRaw
     }
   })
   if (Object.keys(payload).length === 0) {
@@ -451,6 +474,9 @@ onMounted(async () => {
               </span>
               <span v-else class="muted">暂无</span>
             </template>
+            <template v-else-if="column.key === 'price'">
+              <span :class="{ muted: String(row.price ?? '').trim() === '' }">{{ priceText(row.price) }}</span>
+            </template>
             <template v-else>{{ tableCellText(row[column.key]) }}</template>
           </template>
         </el-table-column>
@@ -490,6 +516,7 @@ onMounted(async () => {
             class="detail-image"
             preview-teleported
           />
+          <span v-else-if="field.key === 'price'" :class="{ muted: String(detailRow.price ?? '').trim() === '' }">{{ priceText(detailRow.price) }}</span>
           <span v-else>{{ tableCellText(detailRow[field.key]) }}</span>
         </el-descriptions-item>
       </el-descriptions>
@@ -537,6 +564,18 @@ onMounted(async () => {
                 value-format="YYYY-MM-DD"
                 placeholder="选择日期"
                 class="full"
+              />
+              <el-input-number
+                v-else-if="field.type === 'price'"
+                :model-value="editForm[field.key] === '' ? undefined : Number(editForm[field.key])"
+                :min="0"
+                :max="99999999.99"
+                :precision="2"
+                :step="0.01"
+                :controls="false"
+                placeholder="请输入价格"
+                class="full"
+                @update:model-value="(value) => onPriceInput(field.key, value)"
               />
               <el-input
                 v-else-if="field.type === 'textarea'"
