@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { InventoryPage } from '@/types/business'
+import type { InventoryAnalysis, InventoryPage } from '@/types/business'
 
 export interface InventoryQuery {
   page: number
@@ -28,3 +28,19 @@ export const importInventoryFiles = (files: File[]) => {
     timeout: 180000,
   })
 }
+
+export interface InventoryAnalysisQuery {
+  category?: string
+  search?: string
+  ignored?: boolean
+}
+
+export const fetchInventoryAnalysis = (params: InventoryAnalysisQuery) =>
+  request<InventoryAnalysis>({ url: '/api/inventory-data/analysis', method: 'get', params })
+
+export const setInventoryIgnore = (sellerSkuSite: string, ignored: boolean) =>
+  request<boolean>({
+    url: '/api/inventory-data/analysis/ignore',
+    method: 'post',
+    data: { seller_sku_site: sellerSkuSite, ignored },
+  })

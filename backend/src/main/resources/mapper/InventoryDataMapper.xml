@@ -140,4 +140,74 @@
         WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` &lt;&gt; ''
     </select>
 
+    <!-- 库存分析：最近一次导入日期的全部库存行 + 产品名称 -->
+    <select id="selectLatestRows" resultType="java.util.LinkedHashMap">
+        SELECT
+            d.`seller_sku_site`        AS sellerSkuSite,
+            d.`site_code`              AS siteCode,
+            d.`site`                   AS site,
+            d.`group_name`             AS groupName,
+            d.`seller_sku`             AS sellerSku,
+            d.`sku`                    AS sku,
+            d.`asin`                   AS asin,
+            d.`channel`                AS channel,
+            d.`listing_status`         AS listingStatus,
+            d.`in_stock`               AS inStock,
+            d.`available`              AS available,
+            d.`in_transit`             AS inTransit,
+            d.`total_inventory`        AS totalInventory,
+            d.`sales_30d`              AS sales30d,
+            COALESCE(a.`name`, '')     AS productName
+        FROM `amz_inventory_data` d
+        LEFT JOIN (
+            SELECT `seller_sku_site`, MAX(`name`) AS `name`
+            FROM `amazon_data`
+            WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` &lt;&gt; ''
+            GROUP BY `seller_sku_site`
+        ) a ON a.`seller_sku_site` = d.`seller_sku_site`
+        WHERE d.`import_date` = (SELECT MAX(`import_date`) FROM `amz_inventory_data`)
+        <if test="scope != null and scope != ''">
+            AND EXISTS (
+                SELECT 1 FROM `amazon_data` sc
+                WHERE sc.`seller_sku_site` = d.`seller_sku_site`
+                  AND (sc.`operation` IS NULL OR TRIM(sc.`operation`) = '' OR TRIM(sc.`operation`) = #{scope})
+            )
+        </if>
+        ORDER BY d.`id`
+    </select>
+
+    <select id="selectOrderSales" resultType="java.util.LinkedHashMap">
+        SELECT `asin`, `account`, SUM(`sku_count`) AS `total`
+        FROM `amz_order_asin_day`
+        WHERE `order_day` BETWEEN #{start} AND #{end}
+        GROUP BY `asin`, `account`
+    </select>
+
+    <select id="selectLatestLeadTimes" resultType="java.util.LinkedHashMap">
+        SELECT seller_sku, account, avg_lead_time, first_leg_method,
+               air_arrival_days, fast_sea_arrival_days, express_arrival_days
+        FROM (
+            SELECT `seller_sku`, `account`, `avg_lead_time`, `first_leg_method`,
+                   `air_arrival_days`, `fast_sea_arrival_days`, `express_arrival_days`,
+                   ROW_NUMBER() OVER (PARTITION BY `seller_sku`, `account` ORDER BY `stock_date` DESC, `id` DESC) AS rn
+            FROM `stock_data`
+            WHERE `week_label` IS NOT NULL
+              AND `seller_sku` IS NOT NULL AND `account` IS NOT NULL
+        ) t
+        WHERE rn = 1
+    </select>
+
+    <select id="selectIgnoredKeys" resultType="string">
+        SELECT `seller_sku_site` FROM `amz_inventory_ignore`
+    </select>
+
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO `amz_inventory_ignore` (`seller_sku_site`, `created_by`)
+        VALUES (#{sellerSkuSite}, #{createdBy})
+    </insert>
+
+    <delete id="deleteIgnore">
+        DELETE FROM `amz_inventory_ignore` WHERE `seller_sku_site` = #{sellerSkuSite}
+    </delete>
+
 </mapper>

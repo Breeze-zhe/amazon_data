@@ -451,3 +451,55 @@ export interface InventoryPage {
   page_size: number
   total_pages: number
 }
+
+/** 库存分析（断货预测） */
+export interface InventoryAnalysisRow {
+  sellerSkuSite: string
+  productName: string
+  sellerSku: string
+  sku: string
+  asin: string
+  siteCode: string
+  site: string
+  groupName: string
+  channel: string
+  listingStatus: string
+  inStock: number
+  inTransit: number
+  dailySales: number
+  inTransitDays: number | null
+  ignored: boolean
+  stockoutDate: string | null
+  stockoutCountdown: number | null
+  daysToLatest: number | null
+  windowText: string
+  safetyCap: number
+  suggestShipQty: number
+  shortageStart: string
+  shortageDays: number | null
+  avoidable: boolean | null
+  urgency: string
+  extraTag: string
+  tags: string[]
+}
+
+export interface InventoryAnalysisCategory {
+  key: string
+  label: string
+  count: number
+}
+
+export interface InventoryAnalysis {
+  summary: {
+    total_inventory: number
+    sku_count: number
+    sellable_inventory: number
+    in_transit_inventory: number
+  }
+  categories: InventoryAnalysisCategory[]
+  rows: InventoryAnalysisRow[]
+  ignored_count: number
+  today: string
+  next_wednesday: string
+  category: string
+}

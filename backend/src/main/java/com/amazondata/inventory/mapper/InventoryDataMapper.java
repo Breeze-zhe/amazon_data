@@ -50,4 +50,24 @@ public interface InventoryDataMapper {
 
     /** 基本信息表全部 seller_sku_site，导入时用于过滤。 */
     List<String> selectSellerSkuSites();
+
+    /** 最近一次导入日期的全部库存行（含产品名称、数据权限过滤），供库存分析使用。 */
+    List<Map<String, Object>> selectLatestRows(@Param("scope") String scope);
+
+    /** 订单近 N 天销量：按 asin + 账号 汇总 sku_count。 */
+    List<Map<String, Object>> selectOrderSales(@Param("start") String start,
+                                               @Param("end") String end);
+
+    /** 备货表每个 seller_sku+账号 最新一周的交期与到货天数。 */
+    List<Map<String, Object>> selectLatestLeadTimes();
+
+    /** 已忽略的 seller_sku_site 列表。 */
+    List<String> selectIgnoredKeys();
+
+    /** 忽略一个 SKU，已存在则忽略。 */
+    int insertIgnore(@Param("sellerSkuSite") String sellerSkuSite,
+                     @Param("createdBy") String createdBy);
+
+    /** 取消忽略一个 SKU。 */
+    int deleteIgnore(@Param("sellerSkuSite") String sellerSkuSite);
 }

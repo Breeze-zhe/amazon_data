@@ -3,28 +3,50 @@ package com.amazondata.inventory.controller;
 import com.amazondata.auth.Permissions;
 import com.amazondata.auth.RequirePermission;
 import com.amazondata.common.Result;
+import com.amazondata.inventory.dto.InventoryAnalysis;
+import com.amazondata.inventory.dto.InventoryIgnoreRequest;
 import com.amazondata.inventory.dto.InventoryImportResult;
 import com.amazondata.inventory.dto.InventoryPage;
+import com.amazondata.inventory.service.InventoryAnalysisService;
 import com.amazondata.inventory.service.InventoryDataService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-@Tag(name = "库存列表", description = "库存列表分页查询、重点listing报告CSV多文件导入")
+@Tag(name = "库存列表", description = "库存列表分页查询、重点listing报告CSV多文件导入、库存分析（断货预测）")
 @RestController
 @RequestMapping("/api/inventory-data")
 public class InventoryDataController {
 
     private final InventoryDataService service;
+    private final InventoryAnalysisService analysisService;
 
-    public InventoryDataController(InventoryDataService service) {
+    public InventoryDataController(InventoryDataService service, InventoryAnalysisService analysisService) {
         this.service = service;
+        this.analysisService = analysisService;
+    }
+
+    @Operation(summary = "库存分析（断货预测）")
+    @GetMapping("/analysis")
+    public Result<InventoryAnalysis> analysis(@RequestParam(defaultValue = "") String category,
+                                              @RequestParam(defaultValue = "") String search,
+                                              @RequestParam(defaultValue = "false") boolean ignored) {
+        return Result.ok(analysisService.analysis(category, search, ignored));
+    }
+
+    @Operation(summary = "忽略 / 取消忽略 SKU")
+    @RequirePermission(Permissions.BUSINESS_WRITE)
+    @PostMapping("/analysis/ignore")
+    public Result<Boolean> ignore(@RequestBody InventoryIgnoreRequest request) {
+        analysisService.setIgnored(request.sellerSkuSite(), Boolean.TRUE.equals(request.ignored()));
+        return Result.ok(true);
     }
 
     @Operation(summary = "库存列表分页")
