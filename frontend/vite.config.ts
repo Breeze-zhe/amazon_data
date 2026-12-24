@@ -16,6 +16,8 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      // 默认监听 0.0.0.0，支持用本机局域网 IP + 端口访问（只允许本机时设 VITE_DEV_HOST=localhost）
+      host: env.VITE_DEV_HOST || '0.0.0.0',
       port: Number(env.VITE_DEV_PORT || 5173),
       proxy: {
         '/api': {

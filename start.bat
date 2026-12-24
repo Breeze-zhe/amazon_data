@@ -85,8 +85,15 @@ goto waitloop
 echo [就绪] 后端 8080 + 前端 5173 已启动，正在打开浏览器 ...
 start "" http://localhost:5173/overview
 echo.
-echo 页面地址: http://localhost:5173/overview
-echo 接口文档: http://localhost:8080/swagger-ui.html
+echo 本机地址: http://localhost:5173/overview
+set "LANIP="
+for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do (
+    if not defined LANIP set "LANIP=%%a"
+)
+if defined LANIP set "LANIP=%LANIP: =%"
+if defined LANIP echo 局域网地址: http://%LANIP%:5173/overview  （同一局域网内其他设备可用）
+if defined LANIP echo 接口文档: http://%LANIP%:8080/swagger-ui.html
+echo 接口文档(本机): http://localhost:8080/swagger-ui.html
 echo 停止服务: 双击 stop.bat
 ping -n 6 127.0.0.1 >nul
 exit /b 0
