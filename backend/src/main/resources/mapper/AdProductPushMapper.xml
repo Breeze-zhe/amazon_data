@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.adpush.mapper.AdProductPushMapper">
+
+    <sql id="filters">
+        <if test="statDate != null and statDate != ''">
+            AND p.`stat_date` = #{statDate}
+        </if>
+        <if test="country != null and country != ''">
+            AND p.`country` = #{country}
+        </if>
+        <if test="search != null and search != ''">
+            AND (
+                p.`ad_group_name` LIKE CONCAT('%', #{search}, '%')
+                OR p.`campaign_name` LIKE CONCAT('%', #{search}, '%')
+                OR p.`ad_sku` LIKE CONCAT('%', #{search}, '%')
+                OR p.`ad_asin` LIKE CONCAT('%', #{search}, '%')
+                OR p.`account_short` LIKE CONCAT('%', #{search}, '%')
+            )
+        </if>
+    </sql>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        FROM `amz_ad_product_push` p
+        WHERE 1 = 1
+        <include refid="filters"/>
+    </select>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT
+            p.`id`             AS id,
+            p.`stat_date`      AS statDate,
+            p.`account_short`  AS accountShort,
+            p.`currency`       AS currency,
+            p.`campaign_name`  AS campaignName,
+            p.`ad_group_name`  AS adGroupName,
+            p.`country`        AS country,
+            p.`ad_sku`         AS adSku,
+            p.`ad_asin`        AS adAsin,
+            p.`impressions`    AS impressions,
+            p.`clicks`         AS clicks,
+            p.`cpc`            AS cpc,
+            p.`spend`          AS spend,
+            p.`sales_7d`       AS sales7d,
+            p.`units_7d`       AS units7d,
+            p.`source_file`    AS sourceFile
+        FROM `amz_ad_product_push` p
+        WHERE 1 = 1
+        <include refid="filters"/>
+        ORDER BY p.`stat_date` DESC, p.`spend` DESC, p.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            COUNT(*) AS groupCount,
+            COALESCE(SUM(p.`impressions`), 0) AS impressions,
+            COALESCE(SUM(p.`clicks`), 0) AS clicks,
+            COALESCE(SUM(p.`spend`), 0) AS spend,
+            COALESCE(SUM(p.`sales_7d`), 0) AS sales7d,
+            COALESCE(SUM(p.`units_7d`), 0) AS units7d,
+            COALESCE(ROUND(SUM(p.`spend`) / NULLIF(SUM(p.`clicks`), 0), 4), 0) AS cpc
+        FROM `amz_ad_product_push` p
+        WHERE 1 = 1
+        <include refid="filters"/>
+    </select>
+
+    <select id="selectDates" resultType="string">
+        SELECT DISTINCT DATE_FORMAT(`stat_date`, '%Y-%m-%d')
+        FROM `amz_ad_product_push`
+        ORDER BY 1 DESC
+    </select>
+
+    <select id="selectCountries" resultType="string">
+        SELECT DISTINCT `country`
+        FROM `amz_ad_product_push`
+        WHERE `country` IS NOT NULL AND `country` &lt;&gt; ''
+        ORDER BY `country`
+    </select>
+
+    <delete id="deleteByDateAccount">
+        DELETE FROM `amz_ad_product_push`
+        WHERE `stat_date` = #{statDate}
+          AND `account_short` = #{account}
+    </delete>
+
+</mapper>

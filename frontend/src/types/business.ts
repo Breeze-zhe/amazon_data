@@ -251,3 +251,57 @@ export interface ImportStats {
   skipped_empty_rows?: number
   [key: string]: number | undefined
 }
+export interface AdPushRow {
+  id: number | string
+  statDate: string
+  accountShort: string
+  currency: string
+  campaignName: string
+  adGroupName: string
+  country: string
+  adSku: string
+  adAsin: string
+  impressions: number
+  clicks: number
+  cpc: number | null
+  spend: number
+  sales7d: number
+  units7d: number
+  sourceFile: string
+}
+
+export interface AdPushSummary {
+  groupCount: number
+  impressions: number
+  clicks: number
+  spend: number
+  sales7d: number
+  units7d: number
+  cpc: number
+}
+
+export interface AdPushPage {
+  rows: AdPushRow[]
+  summary: AdPushSummary
+  filters: {
+    dates: string[]
+    countries: string[]
+  }
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface AdPushImportResult {
+  stats: {
+    total_files: number
+    parsed_files: number
+    skipped_files: number
+    rows_read: number
+    deleted_rows: number
+    saved_rows: number
+  }
+  errors: string[]
+  message: string
+}

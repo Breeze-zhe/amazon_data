@@ -67,10 +67,20 @@ const router = createRouter({
       meta: { title: '商品操作日志' },
     },
     {
-      path: '/ad-activity',
-      name: 'ad-activity',
+      path: '/ad-monitor',
+      name: 'ad-monitor',
+      component: () => import('@/views/AdMonitorView.vue'),
+      meta: { title: '广告监控' },
+    },
+    {
+      path: '/ad-alerts',
+      name: 'ad-alerts',
       component: () => import('@/views/PlaceholderView.vue'),
-      meta: { title: '广告活动' },
+      meta: { title: '广告提醒' },
+    },
+    {
+      path: '/ad-activity',
+      redirect: '/ad-monitor',
     },
     {
       path: '/operation-logs',

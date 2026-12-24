@@ -31,7 +31,6 @@ const baseItems: MenuItem[] = [
   { index: '/day-data', label: '日数据跟进', icon: 'D' },
   { index: '/order-data', label: '订单列表', icon: 'O' },
   { index: '/product-operation-logs', label: '商品操作日志', icon: '▤' },
-  { index: '/ad-activity', label: '广告活动', icon: 'A' },
   { index: '/operation-logs', label: '操作日志', icon: '◷' },
 ]
 
@@ -47,6 +46,21 @@ const stockGroups: MenuGroup[] = [
     ],
   },
 ]
+
+/** 二级菜单：广告活动 */
+const adGroups: MenuGroup[] = [
+  {
+    index: 'ad-activity',
+    label: '广告活动',
+    icon: 'A',
+    children: [
+      { index: '/ad-monitor', label: '广告监控' },
+      { index: '/ad-alerts', label: '广告提醒' },
+    ],
+  },
+]
+
+const menuGroups: MenuGroup[] = [...stockGroups, ...adGroups]
 
 const settingItems: MenuItem[] = [
   { index: '/settings/tag-groups', label: '标签组', permission: 'settings:write' },
@@ -65,7 +79,7 @@ const settingsOpen = computed(() => route.path.startsWith('/settings') || route.
 /** 当前路由落在哪些二级菜单内，用于自动展开 */
 const openedGroups = computed(() => {
   const opened: string[] = []
-  for (const group of stockGroups) {
+  for (const group of menuGroups) {
     if (group.children.some((child) => route.path === child.index || route.path.startsWith(`${child.index}/`))) {
       opened.push(group.index)
     }
@@ -96,7 +110,7 @@ async function handleLogout() {
           <span class="menu-icon">{{ item.icon }}</span>
           <span>{{ item.label }}</span>
         </el-menu-item>
-        <el-sub-menu v-for="group in stockGroups" :key="group.index" :index="group.index">
+        <el-sub-menu v-for="group in menuGroups" :key="group.index" :index="group.index">
           <template #title>
             <span class="menu-icon">{{ group.icon }}</span>
             <span>{{ group.label }}</span>
