@@ -15,7 +15,7 @@ const errorMessage = ref('')
 const features = [
   { icon: '▦', label: '数据概览' },
   { icon: 'B', label: '基本信息' },
-  { icon: 'K', label: '库存跟进' },
+  { icon: '▩', label: '备货发运' },
   { icon: 'O', label: '订单列表' },
   { icon: '▤', label: '操作日志' },
 ]

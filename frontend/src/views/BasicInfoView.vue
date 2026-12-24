@@ -3,10 +3,11 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
+  downloadTemplate,
   fetchBasicInfo,
   fetchOperations,
   fetchStatusTags,
-  refreshBasicInfo,
+  importBasicExcel,
   updateBasicInfo,
 } from '@/api/basic'
 import { useAuthStore } from '@/stores/auth'
@@ -90,9 +91,9 @@ const editFields: EditField[] = [
 ]
 
 const metricCards = [
-  { key: 'senior_a_missing', label: 'A+未创作', hint: 'A+ 字段为“无”' },
-  { key: 'deal_active', label: '活动开启', hint: '活动状态为开启' },
-  { key: 'title_unmodified', label: '标题未修改', hint: '标题状态为“未修改”' },
+  { key: 'senior_a_missing', label: 'A+未创作', hint: 'A+ 字段为「无」', tone: 'amber' },
+  { key: 'deal_active', label: '活动开启', hint: '活动状态为开启', tone: 'green' },
+  { key: 'title_unmodified', label: '标题未修改', hint: '标题状态为「未修改」', tone: 'violet' },
 ]
 
 const statusFieldKeys = ['product_status', 'inventory_status', 'ad_status', 'promotion_status']
@@ -116,7 +117,9 @@ const operationOptions = ref<string[]>([])
 const statusTags = ref<StatusTagGroups>({})
 const summary = reactive<Record<string, number>>({ senior_a_missing: 0, deal_active: 0, title_unmodified: 0 })
 
-const syncing = ref(false)
+const importing = ref(false)
+const downloading = ref(false)
+const fileInput = ref<HTMLInputElement | null>(null)
 
 const detailVisible = ref(false)
 const detailRow = ref<Row | null>(null)
@@ -300,20 +303,55 @@ async function saveEdit() {
   }
 }
 
-async function syncConnectionInfo() {
-  if (syncing.value) return
-  syncing.value = true
+async function downloadImportTemplate() {
+  if (downloading.value) return
+  downloading.value = true
   try {
-    const result = await refreshBasicInfo()
+    await downloadTemplate()
+    ElMessage.success('模板已开始下载')
+  } catch (error) {
+    // downloadTemplate 内部已提示业务错误，这里只兜底网络异常
+    if (!(error instanceof Error) || !(error as Error).message) {
+      ElMessage.error('模板下载失败')
+    }
+  } finally {
+    downloading.value = false
+  }
+}
+
+function triggerImport() {
+  if (importing.value) return
+  const input = fileInput.value
+  if (input) {
+    input.value = ''
+    input.click()
+  }
+}
+
+async function onImportFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || importing.value) return
+  const lower = file.name.toLowerCase()
+  if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
+    ElMessage.error('请选择 Excel 文件（.xlsx / .xls）')
+    input.value = ''
+    return
+  }
+  importing.value = true
+  try {
+    const result = await importBasicExcel(file)
     const stats = result.stats ?? {}
     ElMessage.success(
-      `刷新完成：新增 ${stats.inserted_rows ?? 0} 条，更新 ${stats.updated_existing_rows ?? 0} 条，淘汰 ${stats.obsoleted_rows ?? 0} 条，恢复 ${stats.reactivated_rows ?? 0} 条`,
+      `导入完成：读取 ${stats.total_rows ?? 0} 行，新增 ${stats.inserted_rows ?? 0} 条，更新 ${stats.updated_existing_rows ?? 0} 条，恢复 ${stats.reactivated_rows ?? 0} 条，跳过重复 ${stats.skipped_duplicate_in_file ?? 0} 条、缺少 ASIN/国家 ${stats.skipped_missing_key ?? 0} 条`,
     )
+    page.value = 1
     await Promise.all([loadOptions(), loadBasicInfo()])
   } catch (error) {
-    ElMessage.error(`连接信息刷新失败：${(error as Error).message}`)
+    ElMessage.error(`导入失败：${(error as Error).message}`)
   } finally {
-    syncing.value = false
+    importing.value = false
+    input.value = ''
   }
 }
 
@@ -349,7 +387,9 @@ onMounted(async () => {
           <span v-if="auth.dataScopeRestricted" class="scope-hint">仅显示本人（{{ auth.dataScopeOperation }}）负责的产品</span>
         </div>
         <div class="toolbar-right">
-          <el-button v-if="canWrite" type="primary" :loading="syncing" @click="syncConnectionInfo">刷新连接信息</el-button>
+          <input ref="fileInput" type="file" accept=".xlsx,.xls" hidden @change="onImportFileChange" />
+          <el-button plain :loading="downloading" @click="downloadImportTemplate">下载模板</el-button>
+          <el-button v-if="canWrite" plain :loading="importing" @click="triggerImport">导入链接信息</el-button>
         </div>
       </div>
 
@@ -358,13 +398,13 @@ onMounted(async () => {
           v-for="card in metricCards"
           :key="card.key"
           type="button"
-          class="metric-chip"
-          :class="{ active: metric === card.key }"
+          class="metric-card"
+          :class="[`tone-${card.tone}`, { active: metric === card.key }]"
           :title="card.hint"
           @click="setMetric(card.key)"
         >
-          <span>{{ card.label }}</span>
-          <strong>{{ summary[card.key] ?? 0 }}</strong>
+          <span class="metric-label">{{ card.label }}</span>
+          <strong class="metric-value">{{ summary[card.key] ?? 0 }}</strong>
         </button>
         <span v-if="metric" class="metric-active">当前筛选：{{ activeMetricLabel }}</span>
       </div>
@@ -561,37 +601,82 @@ onMounted(async () => {
 
 .metric-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 14px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
 
-.metric-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  border: 1px solid #dcdfe6;
-  border-radius: 14px;
+.metric-card {
+  --tone: #2f6fed;
+  --tone-soft: rgba(47, 111, 237, 0.08);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 168px;
+  padding: 12px 18px 12px 20px;
+  border: 1px solid var(--tone-soft);
+  border-left: 4px solid var(--tone);
+  border-radius: 10px;
   background: #fff;
-  color: #606266;
-  font-size: 12px;
   cursor: pointer;
+  text-align: left;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 }
 
-.metric-chip strong {
-  color: #2f6fed;
+.metric-card:hover {
+  transform: translateY(-2px);
+  background: var(--tone-soft);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+}
+
+.metric-label {
   font-size: 13px;
+  font-weight: 500;
+  color: #5c6472;
+  letter-spacing: 0.2px;
 }
 
-.metric-chip.active {
-  border-color: #2f6fed;
-  background: #ecf3ff;
-  color: #2f6fed;
+.metric-value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--tone);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-card.active {
+  background: var(--tone-soft);
+  border-color: var(--tone);
+  box-shadow: 0 0 0 3px var(--tone-soft);
+}
+
+.metric-card.active .metric-label {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+/* 三种配色：琥珀（待办类）、青绿（正常开启）、紫罗兰（信息缺失） */
+.metric-card.tone-amber {
+  --tone: #d98324;
+  --tone-soft: rgba(217, 131, 36, 0.09);
+}
+
+.metric-card.tone-green {
+  --tone: #2f9e6e;
+  --tone-soft: rgba(47, 158, 110, 0.09);
+}
+
+.metric-card.tone-violet {
+  --tone: #7a5af0;
+  --tone-soft: rgba(122, 90, 240, 0.09);
 }
 
 .metric-active {
+  align-self: center;
+  margin-left: 2px;
   font-size: 12px;
   color: #909399;
 }

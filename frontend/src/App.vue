@@ -15,6 +15,13 @@ interface MenuItem {
   permission?: string
 }
 
+interface MenuGroup {
+  index: string
+  label: string
+  icon: string
+  children: MenuItem[]
+}
+
 const isLoginPage = computed(() => route.path === '/login')
 
 const baseItems: MenuItem[] = [
@@ -22,11 +29,23 @@ const baseItems: MenuItem[] = [
   { index: '/basic-info', label: '基本信息', icon: 'B' },
   { index: '/todo-list', label: '待办事项', icon: '✓' },
   { index: '/day-data', label: '日数据跟进', icon: 'D' },
-  { index: '/stock-data', label: '库存跟进', icon: 'K' },
   { index: '/order-data', label: '订单列表', icon: 'O' },
   { index: '/product-operation-logs', label: '商品操作日志', icon: '▤' },
   { index: '/ad-activity', label: '广告活动', icon: 'A' },
   { index: '/operation-logs', label: '操作日志', icon: '◷' },
+]
+
+/** 二级菜单：备货发运 */
+const stockGroups: MenuGroup[] = [
+  {
+    index: 'stock-shipping',
+    label: '备货发运',
+    icon: '▩',
+    children: [
+      { index: '/stock-board', label: '备货看板' },
+      { index: '/shipment-orders', label: '发运单信息' },
+    ],
+  },
 ]
 
 const settingItems: MenuItem[] = [
@@ -42,6 +61,18 @@ const visibleSettingItems = computed(() =>
 const activeMenu = computed(() => route.path)
 
 const settingsOpen = computed(() => route.path.startsWith('/settings') || route.path === '/users')
+
+/** 当前路由落在哪些二级菜单内，用于自动展开 */
+const openedGroups = computed(() => {
+  const opened: string[] = []
+  for (const group of stockGroups) {
+    if (group.children.some((child) => route.path === child.index || route.path.startsWith(`${child.index}/`))) {
+      opened.push(group.index)
+    }
+  }
+  if (settingsOpen.value) opened.push('settings')
+  return opened
+})
 
 async function handleLogout() {
   await auth.logout()
@@ -60,11 +91,20 @@ async function handleLogout() {
         <span class="brand-mark">AMZ</span>
         <span class="brand-text">Amazon Data</span>
       </div>
-      <el-menu :default-active="activeMenu" router class="menu" :default-openeds="settingsOpen ? ['settings'] : []">
+      <el-menu :default-active="activeMenu" router class="menu" :default-openeds="openedGroups">
         <el-menu-item v-for="item in baseItems" :key="item.index" :index="item.index">
           <span class="menu-icon">{{ item.icon }}</span>
           <span>{{ item.label }}</span>
         </el-menu-item>
+        <el-sub-menu v-for="group in stockGroups" :key="group.index" :index="group.index">
+          <template #title>
+            <span class="menu-icon">{{ group.icon }}</span>
+            <span>{{ group.label }}</span>
+          </template>
+          <el-menu-item v-for="child in group.children" :key="child.index" :index="child.index">
+            <span>{{ child.label }}</span>
+          </el-menu-item>
+        </el-sub-menu>
         <el-sub-menu v-if="visibleSettingItems.length" index="settings">
           <template #title>
             <span class="menu-icon">⚙</span>

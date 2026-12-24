@@ -26,6 +26,129 @@ export interface StockHistory {
   total: number
 }
 
+/** 备货看板：每周单元格里的指标 */
+export interface StockWeekCell {
+  pendingOrder: number | null
+  availableInventory: number | null
+  inTransit: number | null
+  adjustmentAmount: number | null
+  overdueReassignment: number | null
+  stockQuantity: number | null
+  otherQuantity: number | null
+  seaQuantity: number | null
+  stockingMethod: string | null
+  supportDays: number | null
+  sellableDays: number | null
+  weightedSales: number | null
+  predictedDailySales: number | null
+  predictedSupportDays: number | null
+  stockStatus: string | null
+  statusDays: number | null
+}
+
+/** 备货看板：一个 SKU 一行，weekly 按周标签取格子 */
+export interface StockMatrixRow {
+  sellerSku: string
+  asin: string | null
+  fnsku: string | null
+  productName: string | null
+  site: string | null
+  groupName: string | null
+  accountName: string | null
+  account: string | null
+  salesperson: string | null
+  erpSku: string | null
+  productType: string | null
+  siteCategory: string | null
+  mark: string | null
+  productAttr: string | null
+  fbaSizeCatalog: string | null
+  capacityLevel: string | null
+  firstLegMethod: string | null
+  grossWeight: number | null
+  dimensions: string | null
+  boxQuantity: number | null
+  minOrderQuantity: number | null
+  supplyStatus: string | null
+  peakMonths: string | null
+  stockStatus: string | null
+  stockDate: string | null
+  weekly: Record<string, StockWeekCell>
+}
+
+export interface StockWeekMeta {
+  weekLabel: string
+  stockDate: string | null
+}
+
+export interface StockMatrixSummary {
+  skuCount: number
+  pendingCount: number
+  inTransitCount: number
+  adjustmentCount: number
+  overdueCount: number
+  stockCount: number
+}
+
+export interface StockMatrix {
+  week_labels: string[]
+  weeks: StockWeekMeta[]
+  summary: StockMatrixSummary
+  rows: StockMatrixRow[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+/** 发运单信息 */
+export interface ShipmentOrderRow {
+  id: number
+  productName: string
+  sellerSku: string | null
+  site: string | null
+  accountId: string | null
+  shipmentNo: string | null
+  shipmentBatchNo: string | null
+  platformOrderNo: string | null
+  platformOrderStatus: string | null
+  logisticsType: string | null
+  logisticsMethod: string | null
+  shippingWarehouse: string | null
+  arrivalWarehouse: string | null
+  arrivalWarehouseName: string | null
+  trackingNo: string | null
+  quantity: number | null
+  shipmentStatus: string | null
+  shipmentDate: string | null
+  arrivalDate: string | null
+  inTransitDays: number | null
+  listingTime: string | null
+  sourceCreateTime: string | null
+  sourceUpdateTime: string | null
+}
+
+export interface ShipmentSummary {
+  totalCount: number
+  shipmentCount: number
+  totalQuantity: number
+  arrivedCount: number
+  voidCount: number
+  inTransitCount: number
+}
+
+export interface ShipmentPage {
+  rows: ShipmentOrderRow[]
+  summary: ShipmentSummary
+  filters: {
+    statuses: string[]
+  }
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
 export interface TodoPage {
   rows: Row[]
   total: number
@@ -74,6 +197,21 @@ export interface OrderHistory {
 export interface OrderFilters {
   operations: string[]
   sites: string[]
+}
+
+export interface OrderOverviewPoint {
+  date: string
+  orders: number
+}
+
+export interface OrderOverview {
+  yesterday: string
+  yesterday_orders: number
+  latest_day: string | null
+  start_date: string
+  end_date: string
+  total_orders: number
+  points: OrderOverviewPoint[]
 }
 
 export interface OrderImportStats {

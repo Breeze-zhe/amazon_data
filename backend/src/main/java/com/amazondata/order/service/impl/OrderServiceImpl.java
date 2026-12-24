@@ -9,6 +9,7 @@ import com.amazondata.config.AmazonProperties;
 import com.amazondata.order.dto.OrderFilters;
 import com.amazondata.order.dto.OrderHistory;
 import com.amazondata.order.dto.OrderImportResult;
+import com.amazondata.order.dto.OrderOverview;
 import com.amazondata.order.dto.OrderPage;
 import com.amazondata.order.importer.OrderExcelParser;
 import com.amazondata.order.mapper.OrderMapper;
@@ -195,6 +196,39 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    public OrderOverview overview() {
+        LocalDate today = LocalDate.now();
+        // 「昨日」按自然日算，不依赖库里是否有数据：缺数据时返回 0，便于发现导入遗漏
+        LocalDate yesterday = today.minusDays(1);
+        LocalDate end = today;
+        LocalDate start = today.minusDays(WINDOW_DAYS - 1L);
+
+        Map<String, Integer> daily = new LinkedHashMap<>();
+        for (Map<String, Object> record : mapper.selectDailyTotals(start, end)) {
+            daily.put(dateText(record.get("order_day")), RowValues.intValue(record.get("quantity"), 0));
+        }
+
+        List<Map<String, Object>> points = new ArrayList<>();
+        for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("date", day.toString());
+            point.put("orders", daily.getOrDefault(day.toString(), 0));
+            points.add(point);
+        }
+        long total = points.stream().mapToLong(point -> ((Integer) point.get("orders")).longValue()).sum();
+
+        LocalDate latest = mapper.selectLatestOrderDay();
+        return new OrderOverview(
+                yesterday.toString(),
+                daily.getOrDefault(yesterday.toString(), 0),
+                latest == null ? null : latest.toString(),
+                start.toString(),
+                end.toString(),
+                total,
+                points);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderImportResult importExcel(MultipartFile file) {
         if (file == null || file.isEmpty() || file.getOriginalFilename() == null
@@ -202,19 +236,35 @@ public class OrderServiceImpl implements OrderService {
             throw BizException.badRequest("请选择 .xlsx 订单文件");
         }
         try (Workbook workbook = ExcelSupport.open(file.getInputStream())) {
-            List<Map<String, Object>> records = parser.parse(workbook);
-            List<Map<String, Object>> grouped = parser.aggregate(records);
-            return new OrderImportResult(replaceOrders(records, grouped));
+            // 预占订单（订单状态为「下载」）不填国家，按 ASIN 反查产品主表补齐
+            List<Map<String, Object>> records = parser.parse(workbook, asinCountryLookup());
+            // 逐条入库：不做分组聚合，保留每条订单的原始状态与数量，查询时再按 ASIN+日期汇总
+            return new OrderImportResult(replaceOrders(records));
         } catch (IOException ex) {
             throw BizException.serverError("读取上传文件失败：" + ex.getMessage());
         }
     }
 
+    /** ASIN → 中文国家名；同一 ASIN 出现多次时保留首条（SQL 已按启用优先排序）。 */
+    private Map<String, String> asinCountryLookup() {
+        Map<String, String> lookup = new LinkedHashMap<>();
+        for (Map<String, Object> record : mapper.selectAsinCountries()) {
+            String asin = RowValues.text(record.get("asin")).toUpperCase();
+            String country = RowValues.text(record.get("country_name"));
+            if (!asin.isEmpty() && !country.isEmpty()) {
+                lookup.putIfAbsent(asin, country);
+            }
+        }
+        return lookup;
+    }
+
     /**
      * 串行导入：以命名锁保证同一时刻只有一个导入在写；仅替换文件覆盖到的（账号 + 下单日）范围。
+     *
+     * <p>记录已是逐条粒度，直接批量插入；表上不再有唯一键约束，
+     * 幂等性完全依赖「先按范围删除再插入」。</p>
      */
-    private Map<String, Object> replaceOrders(List<Map<String, Object>> records,
-                                              List<Map<String, Object>> grouped) {
+    private Map<String, Object> replaceOrders(List<Map<String, Object>> records) {
         String lockName = properties.orderImportLock();
         Integer acquired = mapper.acquireLock(lockName, 10);
         if (acquired == null || acquired != 1) {
@@ -231,7 +281,7 @@ public class OrderServiceImpl implements OrderService {
                 String[] parts = scope.split("\\|", 2);
                 replaced += mapper.deleteScope(parts[0], LocalDate.parse(parts[1]));
             }
-            DynamicSql.insertRows(jdbcTemplate, "amz_order_asin_day", grouped);
+            DynamicSql.insertRows(jdbcTemplate, "amz_order_asin_day", records);
 
             List<LocalDate> days = records.stream()
                     .map(record -> (LocalDate) record.get("order_day"))
@@ -244,7 +294,7 @@ public class OrderServiceImpl implements OrderService {
 
             Map<String, Object> stats = new LinkedHashMap<>();
             stats.put("input_rows", records.size());
-            stats.put("inserted_rows", grouped.size());
+            stats.put("inserted_rows", records.size());
             stats.put("replaced_rows", replaced);
             stats.put("unmatched_rows", unmatched);
             stats.put("scope_count", scopes.size());

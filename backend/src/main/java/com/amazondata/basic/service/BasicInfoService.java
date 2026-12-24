@@ -2,6 +2,7 @@ package com.amazondata.basic.service;
 
 import com.amazondata.basic.dto.BasicInfoPage;
 import com.amazondata.basic.dto.RefreshResult;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
@@ -20,4 +21,7 @@ public interface BasicInfoService {
 
     /** 从配置的 Excel 同步基本信息。 */
     RefreshResult refresh();
+
+    /** 上传 Excel 导入：按 ASIN + 国家新增或更新，不淘汰文件外的既有记录。 */
+    RefreshResult importExcel(MultipartFile file);
 }

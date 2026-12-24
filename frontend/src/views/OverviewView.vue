@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchBasicInfo, fetchOperations } from '@/api/basic'
 import { fetchDayData } from '@/api/daydata'
+import { fetchOrderOverview } from '@/api/order'
 import { fetchStockData } from '@/api/stock'
 import { fetchTodoList } from '@/api/todo'
+import type { OrderOverview } from '@/types/business'
 
 interface Card {
   key: string
@@ -29,9 +31,18 @@ const errorMessage = ref('')
 const stockDate = ref('')
 const dayDate = ref('')
 
+const orderOverview = ref<OrderOverview | null>(null)
+
 const summary = reactive<Record<string, number>>({})
 
 const sections = reactive<Section[]>([
+  {
+    key: 'order',
+    label: '订单',
+    cards: [
+      { key: 'yesterday_orders', label: '昨日订单量', hint: 'amz_order_asin_day 昨日包裹数合计', view: '/order-data', value: 0 },
+    ],
+  },
   {
     key: 'basic',
     label: '基本信息',
@@ -72,16 +83,19 @@ async function loadOverview() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [basic, todo, day, stock] = await Promise.all([
+    const [basic, todo, day, stock, order] = await Promise.all([
       fetchBasicInfo({ page: 1, page_size: 1 }),
       fetchTodoList('pending'),
       fetchDayData({ page: 1, page_size: 1, metric: 'all' }),
       fetchStockData({ page: 1, page_size: 1 }),
+      fetchOrderOverview(),
     ])
+    orderOverview.value = order
     Object.assign(summary, basic.summary ?? {}, {
       todo_pending: todo.total ?? 0,
       ...(day.summary ?? {}),
       ...(stock.summary ?? {}),
+      yesterday_orders: order.yesterday_orders ?? 0,
     })
     dayDate.value = day.date || ''
     stockDate.value = stock.date || ''
@@ -108,6 +122,59 @@ async function openCard(card: Card) {
   }
 }
 
+/** 近 30 天订单柱状图几何。 */
+const orderChart = computed(() => {
+  const points = orderOverview.value?.points ?? []
+  if (!points.length) return null
+
+  const width = 760
+  const height = 240
+  const padding = { top: 16, right: 12, bottom: 30, left: 44 }
+  const plotWidth = width - padding.left - padding.right
+  const plotHeight = height - padding.top - padding.bottom
+
+  const max = Math.max(...points.map((p) => p.orders), 1)
+  // 纵轴取整到「好看」的刻度，最多 4 条网格线
+  const step = Math.max(Math.ceil(max / 4), 1)
+  const top = step * 4
+  const ticks = [0, step, step * 2, step * 3, top].filter((v) => v <= top)
+
+  const slot = plotWidth / points.length
+  const barWidth = Math.max(Math.min(slot * 0.62, 18), 3)
+  const yAt = (value: number) => padding.top + plotHeight - (value / top) * plotHeight
+
+  const bars = points.map((point, index) => {
+    const x = padding.left + slot * index + (slot - barWidth) / 2
+    const y = yAt(point.orders)
+    return {
+      date: point.date,
+      orders: point.orders,
+      x,
+      y,
+      width: barWidth,
+      height: Math.max(padding.top + plotHeight - y, point.orders > 0 ? 1.5 : 0),
+      // 每 5 天标注一次日期，避免 30 个标签挤在一起
+      showLabel: index % 5 === 0 || index === points.length - 1,
+      label: point.date.slice(5),
+    }
+  })
+
+  return {
+    width,
+    height,
+    padding,
+    baseline: padding.top + plotHeight,
+    ticks: ticks.map((value) => ({ value, y: yAt(value) })),
+    bars,
+    peak: Math.max(...points.map((p) => p.orders)),
+  }
+})
+
+const yesterdayText = computed(() => {
+  const value = orderOverview.value?.yesterday_orders
+  return typeof value === 'number' ? value : 0
+})
+
 onMounted(() => {
   loadOverview()
   // 预热运营下拉选项，避免进入基本信息页时再等待
@@ -129,6 +196,9 @@ onMounted(() => {
         <h2>{{ section.label }}</h2>
         <span v-if="section.key === 'stock' && stockDate" class="section-meta">库存日期：{{ stockDate }}</span>
         <span v-if="section.key === 'day' && dayDate" class="section-meta">数据日期：{{ dayDate }}</span>
+        <span v-if="section.key === 'order' && orderOverview" class="section-meta">
+          统计区间：{{ orderOverview.start_date }} 至 {{ orderOverview.end_date }}
+        </span>
       </div>
       <div class="cards">
         <button
@@ -142,12 +212,74 @@ onMounted(() => {
         >
           <span class="card-label">{{ card.label }}</span>
           <span class="card-value">{{ card.value }}</span>
-          <span class="card-hint">{{ card.hint }}</span>
+          <span v-if="section.key === 'order'" class="card-hint">
+            昨日（{{ orderOverview?.yesterday ?? '—' }}）共 {{ yesterdayText }} 单
+          </span>
+          <span v-else class="card-hint">{{ card.hint }}</span>
         </button>
       </div>
+
+      <div v-if="section.key === 'order' && orderChart" class="order-chart">
+        <div class="chart-head">
+          <span class="chart-title">近 30 天订单量</span>
+          <span class="chart-meta">合计 {{ orderOverview?.total_orders ?? 0 }} 单 · 单日最高 {{ orderChart.peak }} 单</span>
+        </div>
+        <svg :viewBox="`0 0 ${orderChart.width} ${orderChart.height}`" class="bar-chart" role="img" aria-label="近 30 天订单量柱状图">
+          <g v-for="tick in orderChart.ticks" :key="`t-${tick.value}`">
+            <line
+              :x1="orderChart.padding.left"
+              :y1="tick.y"
+              :x2="orderChart.width - orderChart.padding.right"
+              :y2="tick.y"
+              stroke="#eef2f3"
+            />
+            <text
+              :x="orderChart.padding.left - 8"
+              :y="tick.y + 4"
+              text-anchor="end"
+              fill="#909399"
+              font-size="11"
+            >{{ tick.value }}</text>
+          </g>
+
+          <g v-for="bar in orderChart.bars" :key="bar.date">
+            <rect
+              :x="bar.x"
+              :y="bar.y"
+              :width="bar.width"
+              :height="bar.height"
+              rx="2"
+              fill="#2f9e6e"
+              opacity="0.88"
+            >
+              <title>{{ bar.date }}：{{ bar.orders }} 单</title>
+            </rect>
+            <text
+              v-if="bar.showLabel"
+              :x="bar.x + bar.width / 2"
+              :y="orderChart.baseline + 16"
+              text-anchor="middle"
+              fill="#909399"
+              font-size="10"
+            >{{ bar.label }}</text>
+          </g>
+
+          <line
+            :x1="orderChart.padding.left"
+            :y1="orderChart.baseline"
+            :x2="orderChart.width - orderChart.padding.right"
+            :y2="orderChart.baseline"
+            stroke="#dcdfe6"
+          />
+        </svg>
+      </div>
+
+      <p v-if="section.key === 'order' && orderOverview && orderOverview.latest_day !== orderOverview.yesterday" class="stale-hint">
+        提示：库内最新订单日为 {{ orderOverview.latest_day ?? '无数据' }}，昨日（{{ orderOverview.yesterday }}）尚未导入订单。
+      </p>
     </section>
 
-    <div v-if="loaded && !loading" class="footnote">数据来自基本信息、待办事项与库存跟进接口的汇总字段。</div>
+    <div v-if="loaded && !loading" class="footnote">数据来自基本信息、待办事项、库存跟进与订单表的汇总字段。</div>
   </div>
 </template>
 
@@ -226,6 +358,10 @@ onMounted(() => {
   transform: translateY(-1px);
 }
 
+.card-order {
+  border-left-color: #2f9e6e;
+}
+
 .card-basic {
   border-left-color: #2f6fed;
 }
@@ -262,5 +398,41 @@ onMounted(() => {
 .footnote {
   font-size: 12px;
   color: #a8abb2;
+}
+
+.order-chart {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #ebeef5;
+}
+
+.chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.chart-title {
+  font-size: 13px;
+  color: #606266;
+}
+
+.chart-meta {
+  font-size: 12px;
+  color: #909399;
+}
+
+.bar-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.stale-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #b26a00;
 }
 </style>

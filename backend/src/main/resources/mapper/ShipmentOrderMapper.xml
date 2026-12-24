@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.amazondata.shipment.mapper.ShipmentOrderMapper">
+
+    <!-- 产品名称来自基本信息表：按 seller_sku + site 匹配 seller_sku_site；派生表按 key 去重避免放大 -->
+    <sql id="pageFrom">
+        FROM `amz_shipment_order` s
+        LEFT JOIN (
+            SELECT `seller_sku_site`, MAX(`name`) AS `name`
+            FROM `amazon_data`
+            WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` &lt;&gt; ''
+            GROUP BY `seller_sku_site`
+        ) a ON a.`seller_sku_site` = CONCAT(s.`seller_sku`, s.`site`)
+    </sql>
+
+    <!-- 列表只看有发运单号的记录（无单号的多为已作废批号） -->
+    <sql id="commonFilters">
+        AND s.`shipment_no` IS NOT NULL AND s.`shipment_no` &lt;&gt; ''
+        <if test="search != null and search != ''">
+            AND (
+                s.`shipment_no` LIKE CONCAT('%', #{search}, '%')
+                OR s.`seller_sku` LIKE CONCAT('%', #{search}, '%')
+                OR s.`platform_order_no` LIKE CONCAT('%', #{search}, '%')
+                OR s.`shipment_batch_no` LIKE CONCAT('%', #{search}, '%')
+                OR s.`tracking_no` LIKE CONCAT('%', #{search}, '%')
+                OR a.`name` LIKE CONCAT('%', #{search}, '%')
+            )
+        </if>
+        <if test="status != null and status != ''">
+            AND s.`shipment_status` = #{status}
+        </if>
+    </sql>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        <include refid="pageFrom"/>
+        WHERE 1 = 1
+        <include refid="commonFilters"/>
+    </select>
+
+    <select id="selectPage" resultType="java.util.LinkedHashMap">
+        SELECT
+            s.`id`                     AS id,
+            COALESCE(a.`name`, '')     AS productName,
+            s.`seller_sku`             AS sellerSku,
+            s.`site`                   AS site,
+            s.`account_id`             AS accountId,
+            s.`shipment_no`            AS shipmentNo,
+            s.`shipment_batch_no`      AS shipmentBatchNo,
+            s.`platform_order_no`      AS platformOrderNo,
+            s.`platform_order_status`  AS platformOrderStatus,
+            s.`logistics_type`         AS logisticsType,
+            s.`logistics_method`       AS logisticsMethod,
+            s.`shipping_warehouse`     AS shippingWarehouse,
+            s.`arrival_warehouse`      AS arrivalWarehouse,
+            s.`arrival_warehouse_name` AS arrivalWarehouseName,
+            s.`tracking_no`            AS trackingNo,
+            s.`quantity`               AS quantity,
+            s.`shipment_status`        AS shipmentStatus,
+            s.`shipment_date`          AS shipmentDate,
+            s.`arrival_date`           AS arrivalDate,
+            CASE WHEN s.`shipment_date` IS NULL OR s.`arrival_date` IS NULL THEN NULL
+                 ELSE GREATEST(DATEDIFF(s.`arrival_date`, s.`shipment_date`), 0) END AS inTransitDays,
+            s.`listing_time`           AS listingTime,
+            s.`source_create_time`     AS sourceCreateTime,
+            s.`source_update_time`     AS sourceUpdateTime
+        <include refid="pageFrom"/>
+        WHERE 1 = 1
+        <include refid="commonFilters"/>
+        ORDER BY s.`shipment_date` DESC, s.`id` DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            COUNT(*) AS totalCount,
+            COUNT(DISTINCT s.`shipment_no`) AS shipmentCount,
+            COALESCE(SUM(s.`quantity`), 0) AS totalQuantity,
+            COALESCE(SUM(CASE WHEN s.`shipment_status` IN ('平台仓全部上架', '发运完成') THEN 1 ELSE 0 END), 0) AS arrivedCount,
+            COALESCE(SUM(CASE WHEN s.`shipment_status` = '已作废' THEN 1 ELSE 0 END), 0) AS voidCount,
+            COALESCE(SUM(CASE WHEN s.`shipment_status` IS NULL OR s.`shipment_status` = ''
+                THEN 0
+                WHEN s.`shipment_status` IN ('平台仓全部上架', '发运完成') THEN 0
+                WHEN s.`shipment_status` = '已作废' THEN 0
+                ELSE 1 END), 0) AS inTransitCount
+        <include refid="pageFrom"/>
+        WHERE 1 = 1
+        <include refid="commonFilters"/>
+    </select>
+
+    <select id="selectStatuses" resultType="string">
+        SELECT `shipment_status`
+        FROM `amz_shipment_order`
+        WHERE `shipment_no` IS NOT NULL AND `shipment_no` &lt;&gt; ''
+          AND `shipment_status` IS NOT NULL AND `shipment_status` &lt;&gt; ''
+        GROUP BY `shipment_status`
+        ORDER BY COUNT(*) DESC, `shipment_status`
+    </select>
+
+    <delete id="deleteAll">
+        DELETE FROM `amz_shipment_order`
+    </delete>
+
+    <select id="selectSellerSkuSites" resultType="string">
+        SELECT `seller_sku_site`
+        FROM `amazon_data`
+        WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` &lt;&gt; ''
+    </select>
+
+</mapper>

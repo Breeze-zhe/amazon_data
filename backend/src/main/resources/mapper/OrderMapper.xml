@@ -98,8 +98,26 @@
         ORDER BY `order_day`
     </select>
 
+    <!-- 数据概览：区间内每日总订单量（全表，不按商品过滤） -->
+    <select id="selectDailyTotals" resultType="java.util.LinkedHashMap">
+        SELECT `order_day`, SUM(`package_count`) AS quantity
+        FROM `amz_order_asin_day`
+        WHERE `order_day` BETWEEN #{start} AND #{end}
+        GROUP BY `order_day`
+        ORDER BY `order_day`
+    </select>
+
     <select id="selectKnownAsinCountries" resultType="string">
         SELECT DISTINCT `asin_country` FROM `amazon_data` WHERE `asin_country` IS NOT NULL
+    </select>
+
+    <!-- ASIN → 中文国家名（一个 ASIN 只保留一条，优先启用中的记录），用于补齐 Excel 中缺国家的订单行 -->
+    <select id="selectAsinCountries" resultType="java.util.LinkedHashMap">
+        SELECT `asin`, `country_name`
+        FROM `amazon_data`
+        WHERE `asin` IS NOT NULL AND TRIM(`asin`) &lt;&gt; ''
+          AND `country_name` IS NOT NULL AND TRIM(`country_name`) &lt;&gt; ''
+        ORDER BY `status` = 1 DESC, `id` DESC
     </select>
 
     <delete id="deleteScope">

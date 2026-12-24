@@ -6,6 +6,7 @@ import com.amazondata.common.Result;
 import com.amazondata.order.dto.OrderFilters;
 import com.amazondata.order.dto.OrderHistory;
 import com.amazondata.order.dto.OrderImportResult;
+import com.amazondata.order.dto.OrderOverview;
 import com.amazondata.order.dto.OrderPage;
 import com.amazondata.order.service.OrderService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,6 +52,12 @@ public class OrderController {
                                         @RequestParam(name = "start_date", defaultValue = "") String startDate,
                                         @RequestParam(name = "end_date", defaultValue = "") String endDate) {
         return Result.ok(service.history(asinCountry, startDate, endDate));
+    }
+
+    @Operation(summary = "数据概览：昨日订单量与近 30 天每日订单量")
+    @GetMapping("/overview")
+    public Result<OrderOverview> overview() {
+        return Result.ok(service.overview());
     }
 
     @Operation(summary = "导入订单 .xlsx")

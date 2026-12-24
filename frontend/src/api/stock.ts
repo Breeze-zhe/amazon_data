@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { ImportStats, StockHistory, StockPage } from '@/types/business'
+import type { ImportStats, StockHistory, StockMatrix, StockPage } from '@/types/business'
 
 export interface StockQuery {
   page: number
@@ -20,6 +20,15 @@ export const fetchStockData = (params: StockQuery) =>
 
 export const fetchStockHistory = (sellerSku: string) =>
   request<StockHistory>({ url: '/api/stock-data/history', method: 'get', params: { seller_sku: sellerSku } })
+
+/** 备货看板：SKU × 最近 N 周矩阵 */
+export const fetchStockMatrix = (params: {
+  page: number
+  page_size: number
+  search?: string
+  metric?: string
+  weeks?: number
+}) => request<StockMatrix>({ url: '/api/stock-data/matrix', method: 'get', params })
 
 export const importStockExcel = (file: File) => {
   const form = new FormData()

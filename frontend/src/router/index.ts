@@ -43,6 +43,18 @@ const router = createRouter({
       meta: { title: '库存跟进' },
     },
     {
+      path: '/stock-board',
+      name: 'stock-board',
+      component: () => import('@/views/StockBoardView.vue'),
+      meta: { title: '备货看板' },
+    },
+    {
+      path: '/shipment-orders',
+      name: 'shipment-orders',
+      component: () => import('@/views/ShipmentOrderView.vue'),
+      meta: { title: '发运单信息' },
+    },
+    {
       path: '/order-data',
       name: 'order-data',
       component: () => import('@/views/OrderDataView.vue'),

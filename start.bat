@@ -9,12 +9,37 @@ echo   项目目录: %ROOT%
 echo ==========================================
 echo.
 
-rem ---------- 后端 ----------
+rem ---------- 后端第一步：停掉旧进程，释放 jar 占用 ----------
 netstat -ano | findstr /c:":8080 " | findstr /c:"LISTENING" >nul
 if not errorlevel 1 (
-    echo [跳过] 后端已在运行 ^(8080^)
-    goto frontend
+    echo [停止] 检测到后端已在运行，先停止以释放 jar 文件 ...
+    set "OLDPIDS="
+    for /f "tokens=5" %%p in ('netstat -ano ^| findstr /c:":8080 " ^| findstr /c:"LISTENING"') do (
+        echo !OLDPIDS! | findstr /c:" %%p " >nul || set "OLDPIDS=!OLDPIDS! %%p "
+    )
+    for %%p in (!OLDPIDS!) do (
+        taskkill /f /pid %%p >nul 2>&1
+        if not errorlevel 1 echo [停止] 后端 PID %%p
+    )
+    ping -n 3 127.0.0.1 >nul
 )
+
+rem ---------- 后端第二步：每次启动都重新打包，杜绝跑旧 jar ----------
+echo.
+echo [打包] mvn package -DskipTests 构建最新代码（首次约 1-2 分钟）...
+pushd "%ROOT%backend"
+call mvn -s settings.xml -DskipTests package
+set "BUILD_RESULT=%errorlevel%"
+popd
+if not "%BUILD_RESULT%"=="0" (
+    echo.
+    echo [失败] 打包失败，服务未启动，请检查上面的错误信息。
+    echo        常见原因：数据库连不上、依赖下载失败、代码编译错误。
+    echo.
+    pause
+    exit /b 1
+)
+echo [打包] 完成
 
 set "JARNAME="
 for %%f in ("%ROOT%backend\target\amazon-data-backend-*.jar") do set "JARNAME=%%~nxf"
@@ -29,7 +54,6 @@ if defined JARNAME (
 )
 popd
 
-:frontend
 rem ---------- 前端 ----------
 netstat -ano | findstr /c:":5173 " | findstr /c:"LISTENING" >nul
 if not errorlevel 1 (

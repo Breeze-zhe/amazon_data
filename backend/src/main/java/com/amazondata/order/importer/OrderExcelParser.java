@@ -1,6 +1,7 @@
 package com.amazondata.order.importer;
 
 import com.amazondata.common.BizException;
+import com.amazondata.common.CountryNames;
 import com.amazondata.common.ExcelSupport;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
@@ -20,10 +21,20 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 订单工作簿解析：表头校验、逐行校验、分组聚合（账号 + ASIN+国家 + 下单日）。
+ * 订单工作簿解析。
  *
- * <p>与旧系统保持一致的校验口径：必填列、ASIN+站点 / ASIN+国家 一致性、
- * 数值范围、金额两位小数、多状态合并为 Mixed。</p>
+ * <p>只读取以下列，其余列一律忽略（导出文件常有 140+ 列）：</p>
+ * <ul>
+ *   <li>账号、ASIN、下单时间、sku数量、平台状态、产品总金额(元)，以及可选的「国家」</li>
+ * </ul>
+ *
+ * <p>逐条入库规则：</p>
+ * <ol>
+ *   <li>包裹数量固定记为 1，不读取原列（一个 ASIN 记一单）；</li>
+ *   <li>下单时间只取日期部分，丢弃时分秒；</li>
+ *   <li>ASIN 单元格含逗号时按逗号拆开，拆出几个就生成几条记录；</li>
+ *   <li>sku数量同样按逗号拆开，与 ASIN 按下标一一对应；缺位按 1 处理。</li>
+ * </ol>
  */
 @Component
 public class OrderExcelParser {
@@ -31,7 +42,14 @@ public class OrderExcelParser {
     /** Excel 表头 → 数据库字段 */
     private static final Map<String, String> HEADERS = new LinkedHashMap<>();
 
-    private static final List<String> OPTIONAL_FIELDS = List.of("asin_site", "product_name", "asin_country");
+    /**
+     * 表头别名：同一含义在不同导出批次里写法不一样（如「平台状态」与「平台订单状态」）。
+     * key 为归一化后的表头，value 为 HEADERS 里的标准表头。
+     */
+    private static final Map<String, String> HEADER_ALIASES = new LinkedHashMap<>();
+
+    /** 缺失时不影响导入的列。 */
+    private static final List<String> OPTIONAL_FIELDS = List.of("country", "sku_count", "total_amount_cny");
 
     private static final Map<String, Integer> LIMITS = new LinkedHashMap<>();
 
@@ -39,30 +57,43 @@ public class OrderExcelParser {
 
     private static final BigDecimal UINT_MAX = new BigDecimal("4294967295");
 
+    /** 包裹数量固定值。 */
+    private static final long DEFAULT_PACKAGE_COUNT = 1L;
+
     static {
         HEADERS.put("账号", "account");
         HEADERS.put("ASIN", "asin");
-        HEADERS.put("ASIN+站点", "asin_site");
-        HEADERS.put("国家", "country");
-        HEADERS.put("中文名", "product_name");
-        HEADERS.put("辅助列", "asin_country");
         HEADERS.put("下单时间", "order_day");
-        HEADERS.put("包裹数量", "package_count");
         HEADERS.put("sku数量", "sku_count");
         HEADERS.put("平台订单状态", "order_status");
-        HEADERS.put("订单总金额(元)", "total_amount_cny");
+        HEADERS.put("产品总金额(元)", "total_amount_cny");
+        HEADERS.put("国家", "country");
+
+        // 平台状态的旧写法；金额列的其它叫法
+        HEADER_ALIASES.put("平台状态", "平台订单状态");
+        HEADER_ALIASES.put("订单总金额(元)", "产品总金额(元)");
+        HEADER_ALIASES.put("SKU数量", "sku数量");
+        HEADER_ALIASES.put("店铺账号", "账号");
 
         LIMITS.put("account", 32);
         LIMITS.put("asin", 20);
-        LIMITS.put("asin_site", 64);
         LIMITS.put("country", 100);
-        LIMITS.put("product_name", 255);
         LIMITS.put("asin_country", 512);
         LIMITS.put("order_status", 32);
     }
 
-    /** 解析首个工作表，返回逐行记录（未聚合）。 */
+    /** 解析首个工作表。 */
     public List<Map<String, Object>> parse(Workbook workbook) {
+        return parse(workbook, Map.of());
+    }
+
+    /**
+     * 解析首个工作表。
+     *
+     * @param asinCountries ASIN → 中文国家名。文件里没填国家时按 ASIN 反查产品主表补齐，
+     *                      保证 asin_country 能和 amazon_data 关联上。
+     */
+    public List<Map<String, Object>> parse(Workbook workbook, Map<String, String> asinCountries) {
         Sheet sheet = workbook.getSheetAt(0);
         List<String> headers = ExcelSupport.readHeaders(sheet);
         Map<String, Integer> lookup = new LinkedHashMap<>();
@@ -71,10 +102,11 @@ public class OrderExcelParser {
             if (key.isEmpty()) {
                 continue;
             }
-            if (lookup.containsKey(key)) {
-                throw BizException.badRequest("表头重复：" + headers.get(index));
-            }
-            lookup.put(key, index);
+            // 先按别名归一，再登记标准表头，兼容「平台状态」这类旧写法
+            String canonical = HEADER_ALIASES.getOrDefault(key, key);
+            String canonicalKey = headerKey(canonical);
+            lookup.putIfAbsent(canonicalKey, index);
+            lookup.putIfAbsent(key, index);
         }
 
         Map<String, Integer> mapping = new LinkedHashMap<>();
@@ -100,7 +132,7 @@ public class OrderExcelParser {
                 continue;
             }
             try {
-                records.add(parseRow(row, mapping, workbook));
+                records.addAll(parseRow(row, mapping, workbook, asinCountries));
             } catch (BizException ex) {
                 throw BizException.badRequest("Excel 第 " + (rowIndex + 1) + " 行：" + ex.getMessage());
             }
@@ -111,51 +143,157 @@ public class OrderExcelParser {
         return records;
     }
 
-    private Map<String, Object> parseRow(Row row, Map<String, Integer> mapping, Workbook workbook) {
+    /**
+     * 解析一行；ASIN 含逗号时拆成多条。
+     */
+    private List<Map<String, Object>> parseRow(Row row, Map<String, Integer> mapping, Workbook workbook,
+                                               Map<String, String> asinCountries) {
         Map<String, Object> raw = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> entry : mapping.entrySet()) {
             raw.put(entry.getKey(), row.getCell(entry.getValue()));
         }
 
-        Map<String, Object> record = new LinkedHashMap<>();
-        for (String field : LIMITS.keySet()) {
-            record.put(field, text(raw.get(field)));
-        }
-        for (String field : List.of("account", "asin", "country", "order_status")) {
-            if (text(record.get(field)).isEmpty()) {
-                throw BizException.badRequest(labelOf(field) + "不能为空");
-            }
-        }
-        record.put("asin", text(record.get("asin")).toUpperCase());
+        String account = text(raw.get("account"));
+        String orderStatus = text(raw.get("order_status"));
+        String rawAsin = text(raw.get("asin"));
 
-        for (String field : List.of("asin_country", "asin_site")) {
-            String expected = "asin_country".equals(field)
-                    ? text(record.get("asin")) + text(record.get("country"))
-                    : text(record.get("asin")) + text(record.get("account"));
-            String provided = text(record.get(field));
-            if (!provided.isEmpty() && !provided.equals(expected)) {
-                throw BizException.badRequest(labelOf(field) + "与 ASIN、国家或账号不一致");
-            }
-            record.put(field, expected);
+        if (account.isEmpty()) {
+            throw BizException.badRequest("账号不能为空");
         }
-        for (Map.Entry<String, Integer> entry : LIMITS.entrySet()) {
-            String value = text(record.get(entry.getKey()));
-            if (value.length() > entry.getValue()) {
-                throw BizException.badRequest(entry.getKey() + " 超过 " + entry.getValue() + " 字符");
-            }
+        if (rawAsin.isEmpty()) {
+            throw BizException.badRequest("ASIN不能为空");
+        }
+        if (orderStatus.isEmpty()) {
+            throw BizException.badRequest("平台状态不能为空");
+        }
+        if (account.length() > LIMITS.get("account")) {
+            throw BizException.badRequest("账号超过 " + LIMITS.get("account") + " 字符");
+        }
+        if (orderStatus.length() > LIMITS.get("order_status")) {
+            throw BizException.badRequest("平台状态超过 " + LIMITS.get("order_status") + " 字符");
         }
 
-        record.put("order_day", parseOrderDay(raw.get("order_day"), workbook));
+        // ASIN 按逗号拆开，拆几段就生成几条记录
+        List<String> asins = splitValues(rawAsin);
+        if (asins.isEmpty()) {
+            throw BizException.badRequest("ASIN不能为空");
+        }
+        for (String asin : asins) {
+            if (asin.length() > LIMITS.get("asin")) {
+                throw BizException.badRequest("ASIN 超过 " + LIMITS.get("asin") + " 字符：" + asin);
+            }
+        }
 
-        Object packageCell = raw.get("package_count");
-        Object skuCell = raw.get("sku_count");
-        Object amountCell = raw.get("total_amount_cny");
-        record.put("package_count", parseUnsigned(packageCell, "包裹数量"));
-        record.put("sku_count", parseUnsigned(skuCell, "sku数量"));
-        record.put("total_amount_cny", parseAmount(amountCell));
-        return record;
+        // sku数量 同样按逗号拆开，与 ASIN 一一对应；段数不足按 1 兜底
+        List<Long> skuCounts = splitSkuCounts(text(raw.get("sku_count")), asins.size());
+
+        LocalDate orderDay = parseOrderDay(raw.get("order_day"), workbook);
+        BigDecimal amount = parseAmountOrZero(raw.get("total_amount_cny"));
+
+        // 国家优先取文件里的值，没有则按 ASIN 反查产品主表
+        String country = CountryNames.toChinese(text(raw.get("country")));
+        if (country.isEmpty()) {
+            country = asinCountries.getOrDefault(asins.get(0), "");
+        }
+        if (country.isEmpty()) {
+            throw BizException.badRequest("国家为空，且 ASIN " + asins.get(0) + " 在基本信息里查不到所属国家");
+        }
+        if (country.length() > LIMITS.get("country")) {
+            throw BizException.badRequest("国家超过 " + LIMITS.get("country") + " 字符");
+        }
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (int i = 0; i < asins.size(); i++) {
+            String asin = asins.get(i);
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("account", account);
+            record.put("asin", asin);
+            record.put("country", country);
+            record.put("asin_country", asin + country);
+            record.put("asin_site", asin + account);
+            record.put("order_day", orderDay);
+            record.put("package_count", DEFAULT_PACKAGE_COUNT);
+            record.put("sku_count", skuCounts.get(i));
+            record.put("order_status", orderStatus);
+            record.put("total_amount_cny", amount);
+            record.put("product_name", null);
+            result.add(record);
+        }
+        return result;
     }
 
+    /**
+     * sku数量拆分：按逗号切开后与 ASIN 按下标对应。
+     *
+     * <p>规则：段数与 ASIN 数一致则一一对应；只有一段则所有 ASIN 共用；
+     * 段数不足的补 1；无法解析的数字按 1 处理（不因个别脏值阻断整批导入）。</p>
+     */
+    private List<Long> splitSkuCounts(String value, int asinCount) {
+        List<Long> parsed = new ArrayList<>();
+        for (String part : splitValues(value)) {
+            parsed.add(parseCountOrOne(part));
+        }
+        List<Long> result = new ArrayList<>(asinCount);
+        for (int i = 0; i < asinCount; i++) {
+            if (parsed.isEmpty()) {
+                result.add(1L);
+            } else if (parsed.size() == 1) {
+                result.add(parsed.get(0));
+            } else if (i < parsed.size()) {
+                result.add(parsed.get(i));
+            } else {
+                result.add(parsed.get(parsed.size() - 1));
+            }
+        }
+        return result;
+    }
+
+    private Long parseCountOrOne(String value) {
+        String trimmed = value == null ? "" : value.trim().replace(",", "");
+        if (trimmed.isEmpty()) {
+            return 1L;
+        }
+        try {
+            BigDecimal number = new BigDecimal(trimmed).stripTrailingZeros();
+            if (number.signum() < 0 || number.scale() > 0 || number.compareTo(UINT_MAX) > 0) {
+                return 1L;
+            }
+            return number.longValue();
+        } catch (NumberFormatException ex) {
+            return 1L;
+        }
+    }
+
+    /** 拆分「A,B」「A，B」这类多值单元格，保留原有顺序与重复项。 */
+    private List<String> splitValues(String value) {
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.isEmpty()) {
+            return List.of();
+        }
+        List<String> parts = new ArrayList<>();
+        for (String part : trimmed.split("[,，;；]")) {
+            String item = part.trim();
+            if (!item.isEmpty()) {
+                parts.add(item);
+            }
+        }
+        return parts;
+    }
+
+    /** 解析金额；空值和 null 占位按 0 处理，不阻断整批导入。 */
+    private BigDecimal parseAmountOrZero(Object cellValue) {
+        BigDecimal number = cellValue instanceof Cell cell ? ExcelSupport.cellDecimal(cell) : null;
+        if (number == null) {
+            return new BigDecimal("0.00");
+        }
+        BigDecimal normalized = number.stripTrailingZeros();
+        if (normalized.abs().compareTo(AMOUNT_LIMIT) >= 0 || normalized.scale() > 2) {
+            throw BizException.badRequest("产品总金额(元) 须在字段范围内且最多两位小数");
+        }
+        return normalized.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    /** 解析下单日期，只保留日期部分（丢弃时分秒）。 */
     private LocalDate parseOrderDay(Object cellValue, Workbook workbook) {
         if (!(cellValue instanceof Cell cell)) {
             throw BizException.badRequest("下单时间无效");
@@ -165,7 +303,12 @@ public class OrderExcelParser {
             type = cell.getCachedFormulaResultType();
         }
         if (type == CellType.NUMERIC) {
-            double number = cell.getNumericCellValue();
+            double number;
+            try {
+                number = cell.getNumericCellValue();
+            } catch (IllegalStateException ex) {
+                number = -1;
+            }
             if (number < 1) {
                 throw BizException.badRequest("下单时间无效");
             }
@@ -176,97 +319,24 @@ public class OrderExcelParser {
             return date;
         }
         String text = ExcelSupport.cellText(cell);
-        if (text == null) {
+        if (text == null || text.trim().isEmpty() || "null".equalsIgnoreCase(text.trim())) {
             throw BizException.badRequest("下单时间无效");
         }
-        String normalized = text.replace('/', '-');
+        // 去掉时分秒：取前 10 位日期部分，兼容 "2026-12-22 23:28:29" 与 "2026/12/22 23:28:29"
+        String normalized = text.trim().replace('/', '-');
+        if (normalized.length() > 10) {
+            normalized = normalized.substring(0, 10).trim();
+        }
         LocalDate date;
         try {
-            date = LocalDate.parse(normalized.length() > 10 ? normalized.substring(0, 10) : normalized);
+            date = LocalDate.parse(normalized);
         } catch (DateTimeParseException ex) {
-            throw BizException.badRequest("下单时间无效");
+            throw BizException.badRequest("下单时间无效：" + text.trim());
         }
         if (date.getYear() < 1000) {
             throw BizException.badRequest("下单时间超出数据库日期范围");
         }
         return date;
-    }
-
-    private long parseUnsigned(Object cellValue, String label) {
-        BigDecimal number = cellValue instanceof Cell cell ? ExcelSupport.cellDecimal(cell) : null;
-        if (number == null) {
-            throw BizException.badRequest(label + " 必须为字段范围内的非负整数");
-        }
-        BigDecimal normalized = number.stripTrailingZeros();
-        if (normalized.scale() > 0 || normalized.signum() < 0 || normalized.compareTo(UINT_MAX) > 0) {
-            throw BizException.badRequest(label + " 必须为字段范围内的非负整数");
-        }
-        return normalized.longValue();
-    }
-
-    private BigDecimal parseAmount(Object cellValue) {
-        BigDecimal number = cellValue instanceof Cell cell ? ExcelSupport.cellDecimal(cell) : null;
-        if (number == null || !isFinite(number)) {
-            throw BizException.badRequest("订单总金额 必须为有效数字");
-        }
-        BigDecimal normalized = number.stripTrailingZeros();
-        if (normalized.abs().compareTo(AMOUNT_LIMIT) >= 0 || normalized.scale() > 2) {
-            throw BizException.badRequest("订单总金额须在字段范围内且最多两位小数");
-        }
-        return normalized.setScale(2, RoundingMode.UNNECESSARY);
-    }
-
-    private boolean isFinite(BigDecimal value) {
-        return value != null;
-    }
-
-    /**
-     * 按「账号 + ASIN+国家 + 下单日」合并，多状态标记为 Mixed。
-     */
-    public List<Map<String, Object>> aggregate(List<Map<String, Object>> records) {
-        Map<String, Map<String, Object>> groups = new LinkedHashMap<>();
-        Map<String, java.util.Set<String>> statuses = new LinkedHashMap<>();
-
-        for (Map<String, Object> record : records) {
-            String key = text(record.get("account")).toLowerCase() + "|"
-                    + text(record.get("asin_country")).toLowerCase() + "|"
-                    + record.get("order_day");
-            Map<String, Object> group = groups.get(key);
-            if (group == null) {
-                group = new LinkedHashMap<>(record);
-                group.put("package_count", 0L);
-                group.put("sku_count", 0L);
-                group.put("total_amount_cny", new BigDecimal("0.00"));
-                groups.put(key, group);
-                statuses.put(key, new java.util.LinkedHashSet<>());
-            }
-            statuses.get(key).add(text(record.get("order_status")).replaceAll("\\s+", "").toLowerCase());
-            group.put("package_count", (long) group.get("package_count") + (long) record.get("package_count"));
-            group.put("sku_count", (long) group.get("sku_count") + (long) record.get("sku_count"));
-            group.put("total_amount_cny", ((BigDecimal) group.get("total_amount_cny"))
-                    .add((BigDecimal) record.get("total_amount_cny")));
-            if (text(group.get("product_name")).isEmpty() && !text(record.get("product_name")).isEmpty()) {
-                group.put("product_name", record.get("product_name"));
-            }
-        }
-
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (Map.Entry<String, Map<String, Object>> entry : groups.entrySet()) {
-            Map<String, Object> group = entry.getValue();
-            if (statuses.get(entry.getKey()).size() > 1) {
-                group.put("order_status", "Mixed");
-            }
-            long packageCount = (long) group.get("package_count");
-            long skuCount = (long) group.get("sku_count");
-            BigDecimal amount = (BigDecimal) group.get("total_amount_cny");
-            if (packageCount > 4294967295L || skuCount > 4294967295L
-                    || amount.abs().compareTo(AMOUNT_LIMIT) >= 0) {
-                throw BizException.badRequest("合并后数值超出数据库范围："
-                        + group.get("account") + " / " + group.get("asin_country") + " / " + group.get("order_day"));
-            }
-            result.add(group);
-        }
-        return result;
     }
 
     private String headerKey(String value) {
@@ -277,16 +347,8 @@ public class OrderExcelParser {
     private String text(Object value) {
         if (value instanceof Cell cell) {
             String text = ExcelSupport.cellText(cell);
-            return text == null ? "" : text;
+            return text == null ? "" : text.trim();
         }
         return value == null ? "" : String.valueOf(value).trim();
-    }
-
-    private String labelOf(String field) {
-        return HEADERS.entrySet().stream()
-                .filter(entry -> entry.getValue().equals(field))
-                .map(Map.Entry::getKey)
-                .findFirst()
-                .orElse(field);
     }
 }

@@ -5,9 +5,16 @@ import com.amazondata.basic.dto.RefreshResult;
 import com.amazondata.basic.service.BasicInfoService;
 import com.amazondata.auth.Permissions;
 import com.amazondata.auth.RequirePermission;
+import com.amazondata.common.BizException;
 import com.amazondata.common.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,8 +22,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -24,6 +34,10 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/basic-info")
 public class BasicInfoController {
+
+    /** 导入模板固定随包发布，避免部署时找不到文件。 */
+    private static final String TEMPLATE_PATH = "templates/运营链接导入模板.xlsx";
+    private static final String TEMPLATE_NAME = "运营链接导入模板.xlsx";
 
     private final BasicInfoService service;
 
@@ -65,5 +79,28 @@ public class BasicInfoController {
     @PostMapping("/refresh")
     public Result<RefreshResult> refresh() {
         return Result.ok(service.refresh());
+    }
+
+    @Operation(summary = "下载链接导入模板")
+    @GetMapping("/template")
+    public ResponseEntity<Resource> template() {
+        Resource resource = new ClassPathResource(TEMPLATE_PATH);
+        if (!resource.exists()) {
+            throw BizException.serverError("模板文件缺失：" + TEMPLATE_PATH);
+        }
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        headers.setContentDisposition(ContentDisposition.attachment()
+                .filename(TEMPLATE_NAME, StandardCharsets.UTF_8)
+                .build());
+        return ResponseEntity.ok().headers(headers).body(resource);
+    }
+
+    @Operation(summary = "上传 Excel 导入链接信息（相同 ASIN+国家 则更新）")
+    @RequirePermission(Permissions.BUSINESS_WRITE)
+    @PostMapping("/import")
+    public Result<RefreshResult> importExcel(@RequestPart("file") MultipartFile file) {
+        return Result.ok(service.importExcel(file));
     }
 }

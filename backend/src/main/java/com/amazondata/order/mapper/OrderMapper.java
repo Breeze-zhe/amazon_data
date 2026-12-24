@@ -50,7 +50,14 @@ public interface OrderMapper {
                                             @Param("start") LocalDate start,
                                             @Param("end") LocalDate end);
 
+    /** 数据概览：区间内每日总订单量（全表聚合），元素为 {order_day, quantity}。 */
+    List<Map<String, Object>> selectDailyTotals(@Param("start") LocalDate start,
+                                               @Param("end") LocalDate end);
+
     List<String> selectKnownAsinCountries();
+
+    /** ASIN → 中文国家名（多行，同 ASIN 多国家时优先取启用中的），用于补齐订单 Excel 中未填国家的行。 */
+    List<Map<String, Object>> selectAsinCountries();
 
     int deleteScope(@Param("account") String account, @Param("orderDay") LocalDate orderDay);
 

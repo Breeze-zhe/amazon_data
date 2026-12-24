@@ -40,10 +40,15 @@ CREATE TABLE IF NOT EXISTS `amazon_data`
     `inventory_status` INT                   DEFAULT NULL COMMENT '库存状态',
     `ad_status`        INT                   DEFAULT NULL COMMENT '广告状态',
     `promotion_status` INT                   DEFAULT NULL COMMENT '促销状态',
+    `seller_sku_site`  VARCHAR(200)          DEFAULT NULL COMMENT 'seller_sku + site（账号简称），用于区分同一 SKU 的多账号记录',
+    `asin_site`        VARCHAR(100)          DEFAULT NULL COMMENT 'asin + site（账号简称），用于区分同一 ASIN 的多账号记录',
+    `site`             VARCHAR(10)           DEFAULT NULL COMMENT '账号简称，取导入模板「简称」列，如 UQM/LCU',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_asin_country` (`asin`, `country`),
+    UNIQUE KEY `uk_asin_sku_site` (`asin`, `seller_sku_site`),
     KEY `idx_status` (`status`),
-    KEY `idx_asin_country` (`asin_country`)
+    KEY `idx_asin_country` (`asin_country`),
+    KEY `idx_seller_sku_site` (`seller_sku_site`),
+    KEY `idx_asin_site` (`asin_site`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci COMMENT ='亚马逊产品链接主表';
@@ -120,24 +125,65 @@ CREATE TABLE IF NOT EXISTS `asin_day_data`
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `stock_data`
 (
-    `id`                  BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键id',
-    `data_id`             VARCHAR(100)      DEFAULT NULL COMMENT '关联 amazon_data.id',
-    `product_name`        VARCHAR(50)       DEFAULT NULL COMMENT '产品名',
-    `stock_date`          DATE              DEFAULT NULL COMMENT '备货日期',
-    `available_inventory` INT               DEFAULT NULL COMMENT '可用库存',
-    `in_transit`          INT               DEFAULT NULL COMMENT '在途数量',
-    `pending_order`       INT               DEFAULT NULL COMMENT '待建单数量',
-    `adjustment_amount`   INT               DEFAULT NULL COMMENT '调整量',
-    `overdue_reassignment` INT              DEFAULT NULL COMMENT '超期改派',
-    `stocking_method`     VARCHAR(10)       DEFAULT NULL COMMENT '本次备货方式',
-    `sea_quantity`        INT               DEFAULT NULL COMMENT '海运数量',
-    `air_quantity`        INT               DEFAULT NULL COMMENT '空运数量',
-    `asin`                VARCHAR(20)       DEFAULT NULL COMMENT 'asin',
-    `seller_sku`          VARCHAR(500)      DEFAULT NULL,
-    `asin_country`        VARCHAR(50)       DEFAULT NULL COMMENT '辅助列',
+    `id`                    BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键id',
+    `data_id`               VARCHAR(100)      DEFAULT NULL COMMENT '关联 amazon_data.id',
+    `product_name`          VARCHAR(255)      DEFAULT NULL COMMENT '产品名',
+    `stock_date`            DATE              DEFAULT NULL COMMENT '备货日期',
+    `available_inventory`   INT               DEFAULT NULL COMMENT '可用库存',
+    `in_transit`            INT               DEFAULT NULL COMMENT '在途数量',
+    `pending_order`         INT               DEFAULT NULL COMMENT '待建单数量',
+    `adjustment_amount`     INT               DEFAULT NULL COMMENT '调整量',
+    `overdue_reassignment`  INT               DEFAULT NULL COMMENT '超期改派',
+    `stocking_method`       VARCHAR(10)       DEFAULT NULL COMMENT '本次备货方式',
+    `sea_quantity`          INT               DEFAULT NULL COMMENT '海运数量',
+    `air_quantity`          INT               DEFAULT NULL COMMENT '空运数量',
+    `asin`                  VARCHAR(20)       DEFAULT NULL COMMENT 'asin',
+    `seller_sku`            VARCHAR(500)      DEFAULT NULL,
+    `asin_country`          VARCHAR(50)       DEFAULT NULL COMMENT '辅助列',
+    `stock_year`            SMALLINT          DEFAULT NULL COMMENT '备货年份',
+    `stock_week`            TINYINT UNSIGNED  DEFAULT NULL COMMENT 'ISO 周次 1-53',
+    `week_label`            VARCHAR(10)       DEFAULT NULL COMMENT '周次标签，如 2026W51',
+    `source_file`           VARCHAR(255)      DEFAULT NULL COMMENT '来源文件名',
+    `site`                  VARCHAR(10)       DEFAULT NULL COMMENT '站点代码 us/ca/eu...',
+    `group_name`            VARCHAR(50)       DEFAULT NULL COMMENT '小组',
+    `account_name`          VARCHAR(100)      DEFAULT NULL COMMENT '账号全称',
+    `account`               VARCHAR(32)       DEFAULT NULL COMMENT '账号',
+    `account_id`            VARCHAR(50)       DEFAULT NULL COMMENT '账号ID',
+    `salesperson`           VARCHAR(50)       DEFAULT NULL COMMENT '销售',
+    `fnsku`                 VARCHAR(50)       DEFAULT NULL COMMENT 'FNSKU',
+    `erp_sku`               VARCHAR(100)      DEFAULT NULL COMMENT 'ERP SKU',
+    `product_type`          VARCHAR(20)       DEFAULT NULL COMMENT '新品/老品',
+    `site_category`         VARCHAR(50)       DEFAULT NULL COMMENT '站点分类 北美/欧洲',
+    `mark`                  VARCHAR(500)      DEFAULT NULL COMMENT '标识',
+    `product_attr`          VARCHAR(50)       DEFAULT NULL COMMENT '产品属性 敏感/普货',
+    `fba_size_catalog`      VARCHAR(50)       DEFAULT NULL COMMENT '尺寸分段 标准/大件',
+    `capacity_level`        VARCHAR(10)       DEFAULT NULL COMMENT '库容等级',
+    `weighted_sales`        DECIMAL(16, 6)    DEFAULT NULL COMMENT '加权销量',
+    `support_days`          DECIMAL(16, 6)    DEFAULT NULL COMMENT '可支撑天数',
+    `sellable_days`         DECIMAL(16, 6)    DEFAULT NULL COMMENT '可售卖天数',
+    `predicted_daily_sales` DECIMAL(16, 6)    DEFAULT NULL COMMENT '销售预判加权日均销量',
+    `predicted_support_days` DECIMAL(16, 6)   DEFAULT NULL COMMENT '销售预判可支撑天数',
+    `avg_lead_time`         DECIMAL(10, 2)    DEFAULT NULL COMMENT '交期均值',
+    `first_leg_method`      VARCHAR(30)       DEFAULT NULL COMMENT '头程配送方式',
+    `stock_quantity`        INT               DEFAULT NULL COMMENT '销售建议备货数量',
+    `other_quantity`        INT               DEFAULT NULL COMMENT '销售建议其他运输方式数量',
+    `sales_judge_operation` VARCHAR(10)       DEFAULT NULL COMMENT '销售判断是否运营',
+    `adjusted_support_days` DECIMAL(16, 6)    DEFAULT NULL COMMENT '调整后备货预计可支撑天数',
+    `gross_weight`          DECIMAL(10, 3)    DEFAULT NULL COMMENT '毛重 kg',
+    `dimensions`            VARCHAR(100)      DEFAULT NULL COMMENT '单品尺寸',
+    `box_quantity`          INT               DEFAULT NULL COMMENT '装箱数量',
+    `box_dimensions`        VARCHAR(100)      DEFAULT NULL COMMENT '装箱尺寸',
+    `box_weight`            DECIMAL(10, 3)    DEFAULT NULL COMMENT '整箱重量',
+    `min_order_quantity`    INT               DEFAULT NULL COMMENT '最小起订量',
+    `supply_status`         VARCHAR(20)       DEFAULT NULL COMMENT '货源状态',
+    `is_operation`          VARCHAR(10)       DEFAULT NULL COMMENT '是否运营',
+    `peak_months`           VARCHAR(50)       DEFAULT NULL COMMENT '旺季月份',
+    `stock_status`          VARCHAR(20)       DEFAULT NULL COMMENT '当前状态 调查中/待建单/已送达/已到货',
+    `status_days`           INT               DEFAULT NULL COMMENT '状态停留天数',
     PRIMARY KEY (`id`),
     KEY `idx_stock_date` (`stock_date`),
-    KEY `idx_data_id` (`data_id`)
+    KEY `idx_data_id` (`data_id`),
+    KEY `idx_week_label` (`week_label`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci COMMENT ='备货跟进表';
@@ -179,7 +225,6 @@ CREATE TABLE IF NOT EXISTS `amz_order_asin_day`
     `create_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uq_order_account_asin_country_day` (`account`, `asin_country`, `order_day`),
     KEY `idx_asin` (`asin`),
     KEY `idx_order_time` (`order_day`),
     KEY `idx_order_status` (`order_status`),
@@ -262,7 +307,46 @@ CREATE TABLE IF NOT EXISTS `amz_user_role`
   COLLATE = utf8mb4_unicode_ci COMMENT ='用户角色关联';
 
 -- ---------------------------------------------------------------------------
--- 8. 商品列表模块（脚手架自带，与旧系统无关）
+-- 8. 发运单信息（amz_shipment_order）
+--    数据来自「sku 维度」导出文件，按 seller_sku + 账号简称 匹配
+--    amazon_data.seller_sku_site 后过滤入库；产品名称不落库，列表关联 amazon_data.name
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `amz_shipment_order`
+(
+    `id`                     BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键id',
+    `site`                   VARCHAR(20)   DEFAULT NULL COMMENT '账号简称（sku维度-账号简称）',
+    `account_id`             VARCHAR(40)   DEFAULT NULL COMMENT '账号ID（sku维度-account_id）',
+    `shipment_batch_no`      VARCHAR(64)   DEFAULT NULL COMMENT '发运批号（sku维度-发运批号）',
+    `platform_order_no`      VARCHAR(64)   DEFAULT NULL COMMENT '平台订单号，即 FBA 货件号（sku维度-平台订单号）',
+    `platform_order_status`  VARCHAR(32)   DEFAULT NULL COMMENT '平台订单号状态，如 WORKING/SHIPPED/CLOSED（sku维度-平台订单号状态）',
+    `logistics_type`         VARCHAR(32)   DEFAULT NULL COMMENT '物流类型，如 海运散货/空运/陆运/WCPS（sku维度-物流类型）',
+    `shipment_no`            VARCHAR(64)   DEFAULT NULL COMMENT '发运单号（sku维度-发运单号）',
+    `logistics_method`       VARCHAR(255)  DEFAULT NULL COMMENT '物流方式，如 YM186-UPS_GROUND_美东UPS（sku维度-物流方式）',
+    `shipping_warehouse`     VARCHAR(128)  DEFAULT NULL COMMENT '发货仓库（sku维度-发货仓库）',
+    `arrival_warehouse`      VARCHAR(64)   DEFAULT NULL COMMENT '到货仓库，即 FBA 仓库代码，如 LGB8（sku维度-到货仓库）',
+    `arrival_warehouse_name` VARCHAR(128)  DEFAULT NULL COMMENT '到货仓库名称（sku维度-到货仓库名称）',
+    `tracking_no`            VARCHAR(1000) DEFAULT NULL COMMENT '物流单号，多个以逗号分隔（sku维度-物流单号）',
+    `seller_sku`             VARCHAR(100)  DEFAULT NULL COMMENT 'SellerSKU，入库时与 site 拼接匹配基本信息表 seller_sku_site（sku维度-seller_sku）',
+    `quantity`               INT           DEFAULT NULL COMMENT '数量，取「实际发运数量」（sku维度-实际发运数量）',
+    `shipment_status`        VARCHAR(64)   DEFAULT NULL COMMENT '状态，取「发运单状态」，如 平台仓全部上架/已作废（sku维度-发运单状态）',
+    `shipment_date`          DATE          DEFAULT NULL COMMENT '发运日，取「发运单号生成时间」的日期部分（sku维度-发运单号生成时间）',
+    `arrival_date`           DATE          DEFAULT NULL COMMENT '到货日，取「初始配送时段」的开始日期（sku维度-初始配送时段）',
+    `listing_time`           DATETIME      DEFAULT NULL COMMENT '上架完成时间（sku维度-上架完成时间）',
+    `source_create_time`     DATETIME      DEFAULT NULL COMMENT '源数据创建时间（sku维度-创建时间）',
+    `source_update_time`     DATETIME      DEFAULT NULL COMMENT '源数据更新时间（sku维度-更新时间）',
+    `created_at`             DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '入库时间',
+    `updated_at`             DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_shipment_no` (`shipment_no`),
+    KEY `idx_seller_sku` (`seller_sku`),
+    KEY `idx_shipment_status` (`shipment_status`),
+    KEY `idx_shipment_date` (`shipment_date`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci COMMENT = '发运单信息表（sku维度过滤入库）';
+
+-- ---------------------------------------------------------------------------
+-- 9. 商品列表模块（脚手架自带，与旧系统无关）
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `amz_product`
 (

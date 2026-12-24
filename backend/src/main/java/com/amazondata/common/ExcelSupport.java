@@ -175,7 +175,14 @@ public final class ExcelSupport {
         }
     }
 
-    /** 数值单元格；非数值返回 null。 */
+    /**
+     * 数值单元格；非数值返回 null。
+     *
+     * <p>必须容错，因为部分导出工具会产生「标记为数值型、内容却是文本」的单元格
+     * （如 {@code <c t="n"><v>null</v></c>}）。这种情况下 POI 会把单元格判定为 STRING，
+     * 直接调用 {@link Cell#getNumericCellValue()} 会抛 IllegalStateException。
+     * 这里统一按「先取文本再解析」的方式处理，取不到数值就返回 null 交给调用方判断。</p>
+     */
     public static BigDecimal cellDecimal(Cell cell) {
         if (cell == null) {
             return null;
@@ -185,12 +192,36 @@ public final class ExcelSupport {
             type = cell.getCachedFormulaResultType();
         }
         if (type == CellType.NUMERIC) {
-            return BigDecimal.valueOf(cell.getNumericCellValue());
+            try {
+                return BigDecimal.valueOf(cell.getNumericCellValue());
+            } catch (IllegalStateException ex) {
+                // 标记为数值但实际是文本（导出工具的脏数据），退回按文本解析
+                return parseDecimalText(cell);
+            }
         }
         if (type == CellType.STRING) {
-            return RowValues.decimal(cell.getStringCellValue().replace(",", ""));
+            return parseDecimalText(cell);
         }
         return null;
+    }
+
+    /** 按文本解析数值；过滤 Excel 导出常见的 null/空串等占位值。 */
+    private static BigDecimal parseDecimalText(Cell cell) {
+        String text;
+        try {
+            text = cell.getStringCellValue();
+        } catch (IllegalStateException ex) {
+            return null;
+        }
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)
+                || "NULL".equals(trimmed) || "-".equals(trimmed)) {
+            return null;
+        }
+        return RowValues.decimal(trimmed.replace(",", ""));
     }
 
     /** 行是否整行为空。 */

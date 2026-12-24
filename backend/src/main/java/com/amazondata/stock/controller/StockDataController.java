@@ -4,6 +4,7 @@ import com.amazondata.auth.Permissions;
 import com.amazondata.auth.RequirePermission;
 import com.amazondata.common.Result;
 import com.amazondata.stock.dto.StockImportResult;
+import com.amazondata.stock.dto.StockMatrix;
 import com.amazondata.stock.dto.StockPage;
 import com.amazondata.stock.service.StockDataService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -42,6 +43,16 @@ public class StockDataController {
     @GetMapping("/history")
     public Result<Map<String, Object>> history(@RequestParam(name = "seller_sku", defaultValue = "") String sellerSku) {
         return Result.ok(service.history(sellerSku));
+    }
+
+    @Operation(summary = "备货看板：SKU × 最近 N 周的矩阵")
+    @GetMapping("/matrix")
+    public Result<StockMatrix> matrix(@RequestParam(defaultValue = "1") int page,
+                                      @RequestParam(name = "page_size", defaultValue = "20") int pageSize,
+                                      @RequestParam(defaultValue = "") String search,
+                                      @RequestParam(defaultValue = "") String metric,
+                                      @RequestParam(name = "weeks", defaultValue = "8") int weeks) {
+        return Result.ok(service.matrix(page, pageSize, search, metric, weeks));
     }
 
     @Operation(summary = "导入库存 Excel")

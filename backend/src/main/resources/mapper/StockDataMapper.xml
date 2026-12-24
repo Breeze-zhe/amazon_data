@@ -131,4 +131,187 @@
         ORDER BY ORDINAL_POSITION
     </select>
 
+    <delete id="deleteByWeek">
+        DELETE FROM `stock_data` WHERE `week_label` = #{weekLabel}
+    </delete>
+
+    <!--
+      数据范围：备货表本身没有运营字段，必须回查基本信息表（amazon_data）。
+
+      关联键用 seller_sku + account 拼出 seller_sku_site：
+      同一 SKU 在不同账号（站点）下是不同的记录，只用 seller_sku 会把
+      多个账号的数据混在一起（如 GM-PZG-YYG 同属 YYF/YYG/YYI/YYS 四个账号）。
+
+      用 EXISTS 而不是 JOIN，原因：
+      1) amazon_data 里同一个 seller_sku 可能有多行（不同账号 / 重复录入），
+         JOIN 会让备货数据成倍放大；
+      2) 只做「是否存在且有权访问」的判断，不需要关联出字段。
+
+      注意：「必须存在于基本信息表」是始终生效的过滤（找不到的 SKU+账号不展示）；
+      scope 只在运营角色下额外叠加，admin / 只读不限制范围。
+    -->
+    <sql id="skuScopeExists">
+        AND EXISTS (
+            SELECT 1 FROM `amazon_data` a
+            WHERE a.`seller_sku_site` = CONCAT(s.`seller_sku`, s.`account`)
+              AND a.`status` = 1
+            <if test="scope != null and scope != ''">
+              AND (a.`operation` IS NULL OR TRIM(a.`operation`) = '' OR TRIM(a.`operation`) = #{scope})
+            </if>
+        )
+    </sql>
+
+    <!-- 看板：最近 N 周（只统计「能在基本信息表找到且有权访问」的 SKU 所在周） -->
+    <select id="selectWeekLabels" resultType="java.util.LinkedHashMap">
+        SELECT s.`week_label`, MAX(s.`stock_date`) AS stock_date
+        FROM `stock_data` s
+        WHERE s.`week_label` IS NOT NULL AND s.`week_label` &lt;&gt; ''
+        <include refid="skuScopeExists"/>
+        GROUP BY s.`week_label`
+        ORDER BY s.`week_label` DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 看板筛选条件：作用于「周内最新一条」的 SKU 维度 -->
+    <sql id="matrixFilters">
+        <include refid="skuScopeExists"/>
+        <if test="search != null and search != ''">
+            AND (
+                s.`seller_sku` LIKE CONCAT('%', #{search}, '%')
+                OR s.`asin` LIKE CONCAT('%', #{search}, '%')
+                OR s.`product_name` LIKE CONCAT('%', #{search}, '%')
+                OR s.`fnsku` LIKE CONCAT('%', #{search}, '%')
+            )
+        </if>
+        <if test="metric == 'pendingOrder'">
+            AND s.`pending_order` &gt; 0
+        </if>
+        <if test="metric == 'inTransit'">
+            AND s.`in_transit` &gt; 0
+        </if>
+        <if test="metric == 'adjustmentAmount'">
+            AND s.`adjustment_amount` &gt; 0
+        </if>
+        <if test="metric == 'overdueReassignment'">
+            AND s.`overdue_reassignment` &gt; 0
+        </if>
+        <if test="metric == 'stockQuantity'">
+            AND s.`stock_quantity` &gt; 0
+        </if>
+    </sql>
+
+    <!--
+      每个 SKU 的筛选与排序以其「最近一周」那一行为依据。
+      分两步查：先分页拿 SKU 列表，再按列表拉明细，避免 MySQL 不支持 IN(LIMIT 子查询)。
+    -->
+    <sql id="latestPerSku">
+        SELECT s.`seller_sku`, MAX(s.`week_label`) AS maxWeek, MAX(s.`stock_date`) AS maxDate
+        FROM `stock_data` s
+        WHERE s.`week_label` IN
+        <foreach collection="weekLabels" item="w" open="(" separator="," close=")">#{w}</foreach>
+        <include refid="matrixFilters"/>
+        GROUP BY s.`seller_sku`
+    </sql>
+
+    <select id="countMatrixSkus" resultType="long">
+        SELECT COUNT(*) FROM (<include refid="latestPerSku"/>) t
+    </select>
+
+    <select id="selectMatrixSkus" resultType="string">
+        SELECT t.`seller_sku`
+        FROM (<include refid="latestPerSku"/>) t
+        ORDER BY t.`maxDate` DESC, t.`seller_sku`
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectMatrixRows" resultType="java.util.LinkedHashMap">
+        SELECT
+            s.`seller_sku`          AS sellerSku,
+            s.`week_label`          AS weekLabel,
+            s.`stock_date`          AS stockDate,
+            s.`asin`                AS asin,
+            s.`fnsku`               AS fnsku,
+            s.`site`                AS site,
+            s.`group_name`          AS groupName,
+            s.`account_name`        AS accountName,
+            s.`account`             AS account,
+            s.`salesperson`         AS salesperson,
+            s.`product_name`        AS productName,
+            s.`erp_sku`             AS erpSku,
+            s.`product_type`        AS productType,
+            s.`site_category`       AS siteCategory,
+            s.`mark`                AS mark,
+            s.`product_attr`        AS productAttr,
+            s.`fba_size_catalog`    AS fbaSizeCatalog,
+            s.`capacity_level`      AS capacityLevel,
+            s.`pending_order`       AS pendingOrder,
+            s.`available_inventory` AS availableInventory,
+            s.`in_transit`          AS inTransit,
+            s.`adjustment_amount`   AS adjustmentAmount,
+            s.`overdue_reassignment` AS overdueReassignment,
+            s.`weighted_sales`      AS weightedSales,
+            s.`support_days`        AS supportDays,
+            s.`sellable_days`       AS sellableDays,
+            s.`predicted_daily_sales` AS predictedDailySales,
+            s.`predicted_support_days` AS predictedSupportDays,
+            s.`avg_lead_time`       AS avgLeadTime,
+            s.`first_leg_method`    AS firstLegMethod,
+            s.`stocking_method`     AS stockingMethod,
+            s.`stock_quantity`      AS stockQuantity,
+            s.`sea_quantity`        AS seaQuantity,
+            s.`other_quantity`      AS otherQuantity,
+            s.`adjusted_support_days` AS adjustedSupportDays,
+            s.`gross_weight`        AS grossWeight,
+            s.`dimensions`          AS dimensions,
+            s.`box_quantity`        AS boxQuantity,
+            s.`box_dimensions`      AS boxDimensions,
+            s.`box_weight`          AS boxWeight,
+            s.`min_order_quantity`  AS minOrderQuantity,
+            s.`supply_status`       AS supplyStatus,
+            s.`peak_months`         AS peakMonths,
+            s.`stock_status`        AS stockStatus,
+            s.`status_days`         AS statusDays
+        FROM `stock_data` s
+        WHERE s.`week_label` IN
+        <foreach collection="weekLabels" item="w" open="(" separator="," close=")">#{w}</foreach>
+          AND s.`seller_sku` IN
+        <foreach collection="skus" item="sku" open="(" separator="," close=")">#{sku}</foreach>
+        <include refid="skuScopeExists"/>
+        ORDER BY s.`seller_sku`, s.`week_label`
+    </select>
+
+    <!-- 顶部指标：取每个 SKU 最近一周的数据汇总 -->
+    <select id="selectMatrixSummary" resultType="java.util.LinkedHashMap">
+        SELECT
+            COUNT(*) AS skuCount,
+            COALESCE(SUM(CASE WHEN l.`pending_order` &gt; 0 THEN 1 ELSE 0 END), 0) AS pendingCount,
+            COALESCE(SUM(CASE WHEN l.`in_transit` &gt; 0 THEN 1 ELSE 0 END), 0) AS inTransitCount,
+            COALESCE(SUM(CASE WHEN l.`adjustment_amount` &gt; 0 THEN 1 ELSE 0 END), 0) AS adjustmentCount,
+            COALESCE(SUM(CASE WHEN l.`overdue_reassignment` &gt; 0 THEN 1 ELSE 0 END), 0) AS overdueCount,
+            COALESCE(SUM(CASE WHEN l.`stock_quantity` &gt; 0 THEN 1 ELSE 0 END), 0) AS stockCount
+        FROM (
+            SELECT s.`pending_order`, s.`in_transit`, s.`adjustment_amount`,
+                   s.`overdue_reassignment`, s.`stock_quantity`
+            FROM `stock_data` s
+            JOIN (
+                SELECT `seller_sku`, MAX(`week_label`) AS maxWeek
+                FROM `stock_data`
+                WHERE `week_label` IN
+                <foreach collection="weekLabels" item="w" open="(" separator="," close=")">#{w}</foreach>
+                GROUP BY `seller_sku`
+            ) m ON m.`seller_sku` = s.`seller_sku` AND m.`maxWeek` = s.`week_label`
+            WHERE s.`week_label` IN
+            <foreach collection="weekLabels" item="w" open="(" separator="," close=")">#{w}</foreach>
+            <include refid="skuScopeExists"/>
+            <if test="search != null and search != ''">
+                AND (
+                    s.`seller_sku` LIKE CONCAT('%', #{search}, '%')
+                    OR s.`asin` LIKE CONCAT('%', #{search}, '%')
+                    OR s.`product_name` LIKE CONCAT('%', #{search}, '%')
+                    OR s.`fnsku` LIKE CONCAT('%', #{search}, '%')
+                )
+            </if>
+        ) l
+    </select>
+
 </mapper>
