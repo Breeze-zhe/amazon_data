@@ -41,10 +41,10 @@ public class AdProductPushController {
         return Result.ok(service.page(page, pageSize, search, statDate, country));
     }
 
-    @Operation(summary = "广告监控筛选项元数据（周期范围、币种、广告组合）")
+    @Operation(summary = "广告监控筛选项元数据（周期范围、币种、广告组合；广告组合可按币种过滤）")
     @GetMapping("/meta")
-    public Result<AdMonitorMeta> meta() {
-        return Result.ok(service.meta());
+    public Result<AdMonitorMeta> meta(@RequestParam(defaultValue = "") String currency) {
+        return Result.ok(service.meta(currency));
     }
 
     @Operation(summary = "广告监控看板（产品/基本链接维度汇总 + 趋势 + 产品广告明细）")

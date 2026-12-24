@@ -19,8 +19,8 @@ public interface AdProductPushService {
     /** 导入一个文件夹内的全部推广表文件。 */
     AdPushImportResult importFolder(List<MultipartFile> files);
 
-    /** 筛选项元数据：有数据的周期范围、币种与广告组合。 */
-    AdMonitorMeta meta();
+    /** 筛选项元数据：有数据的周期范围、币种与广告组合（portfolio 列表按 currency 限定）。 */
+    AdMonitorMeta meta(String currency);
 
     /** 产品（基本链接）维度广告看板：汇总 + 趋势 + 产品广告明细。 */
     AdMonitorDashboard dashboard(String mode, String start, String end, String currency,

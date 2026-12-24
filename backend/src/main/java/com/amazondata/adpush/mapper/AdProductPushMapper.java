@@ -49,8 +49,9 @@ public interface AdProductPushMapper {
     /** 筛选项：币种。 */
     List<String> selectMetaCurrencies(@Param("scope") String scope);
 
-    /** 筛选项：广告组合。 */
-    List<String> selectMetaPortfolios(@Param("scope") String scope);
+    /** 筛选项：广告组合（可按币种限定，避免跨币种组合选中后无数据）。 */
+    List<String> selectMetaPortfolios(@Param("currency") String currency,
+                                      @Param("scope") String scope);
 
     /** 产品维度顶部汇总（按筛选条件聚合，不对应分页）。 */
     Map<String, Object> selectDashboardSummary(@Param("start") String start,

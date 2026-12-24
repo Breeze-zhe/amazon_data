@@ -269,6 +269,14 @@ function filterParams() {
   }
 }
 
+async function reloadPortfolios() {
+  const meta = await fetchAdMonitorMeta(currency.value)
+  metaData.portfolios = meta.portfolios ?? []
+  if (portfolio.value && !metaData.portfolios.includes(portfolio.value)) {
+    portfolio.value = ''
+  }
+}
+
 async function loadMeta(resetFilters: boolean) {
   const meta = await fetchAdMonitorMeta()
   metaData.min_period = meta.min_period ?? ''
@@ -284,9 +292,8 @@ async function loadMeta(resetFilters: boolean) {
   if (!currency.value || (metaData.currencies.length && !metaData.currencies.includes(currency.value))) {
     currency.value = metaData.default_currency || metaData.currencies[0] || ''
   }
-  if (portfolio.value && !metaData.portfolios.includes(portfolio.value)) {
-    portfolio.value = ''
-  }
+  // 广告组合选项随当前币种联动：只列出该币种下有数据的组合
+  await reloadPortfolios()
 }
 
 async function loadDashboard() {
@@ -329,6 +336,15 @@ function handleQuery() {
 function handleFilterChange() {
   page.value = 1
   loadDashboard()
+}
+
+async function handleCurrencyChange() {
+  try {
+    await reloadPortfolios()
+  } catch (error) {
+    errorMessage.value = (error as Error).message
+  }
+  handleFilterChange()
 }
 
 function setMode(value: Mode) {
@@ -529,7 +545,7 @@ onBeforeUnmount(() => {
         v-model="currency"
         placeholder="币种"
         class="filter-select currency-select"
-        @change="handleFilterChange"
+        @change="handleCurrencyChange"
       >
         <el-option label="全部币种" value="" />
         <el-option v-for="item in metaData.currencies" :key="item" :label="item" :value="item" />

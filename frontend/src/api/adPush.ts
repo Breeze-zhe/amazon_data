@@ -29,8 +29,12 @@ export interface AdMonitorQuery {
   page_size: number
 }
 
-export const fetchAdMonitorMeta = () =>
-  request<AdMonitorMeta>({ url: '/api/ad-product-push/meta', method: 'get' })
+export const fetchAdMonitorMeta = (currency?: string) =>
+  request<AdMonitorMeta>({
+    url: '/api/ad-product-push/meta',
+    method: 'get',
+    params: currency ? { currency } : {},
+  })
 
 export const fetchAdMonitorDashboard = (params: AdMonitorQuery) =>
   request<AdMonitorDashboard>({ url: '/api/ad-product-push/dashboard', method: 'get', params })

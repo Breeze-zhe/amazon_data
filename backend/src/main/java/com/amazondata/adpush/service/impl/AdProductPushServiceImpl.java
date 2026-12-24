@@ -105,17 +105,18 @@ public class AdProductPushServiceImpl implements AdProductPushService {
     }
 
     @Override
-    public AdMonitorMeta meta() {
+    public AdMonitorMeta meta(String currency) {
         String scope = CurrentUser.operationScope();
         Map<String, Object> range = mapper.selectMetaRange(scope);
         String minPeriod = range == null ? "" : RowValues.text(range.get("minPeriod"));
         String maxPeriod = range == null ? "" : RowValues.text(range.get("maxPeriod"));
         List<String> currencies = mapper.selectMetaCurrencies(scope);
-        List<String> portfolios = mapper.selectMetaPortfolios(scope);
         // 默认优先澳元（与页面示例一致），无数据时返回空串
         String defaultCurrency = currencies.contains("AUD")
                 ? "AUD"
                 : (currencies.isEmpty() ? "" : currencies.get(0));
+        // 广告组合随币种联动，currency 为空表示全部币种
+        List<String> portfolios = mapper.selectMetaPortfolios(trim(currency), scope);
         return new AdMonitorMeta(minPeriod, maxPeriod, currencies, portfolios, defaultCurrency);
     }
 
