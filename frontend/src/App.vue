@@ -28,10 +28,20 @@ const baseItems: MenuItem[] = [
   { index: '/overview', label: '数据概览', icon: '▦' },
   { index: '/basic-info', label: '基本信息', icon: 'B' },
   { index: '/todo-list', label: '待办事项', icon: '✓' },
-  { index: '/day-data', label: '日数据跟进', icon: 'D' },
   { index: '/order-data', label: '订单列表', icon: 'O' },
-  { index: '/product-operation-logs', label: '商品操作日志', icon: '▤' },
-  { index: '/operation-logs', label: '操作日志', icon: '◷' },
+]
+
+/** 二级菜单：日跟进 */
+const followGroups: MenuGroup[] = [
+  {
+    index: 'day-follow',
+    label: '日跟进',
+    icon: 'D',
+    children: [
+      { index: '/day-data', label: '日数据跟进' },
+      { index: '/product-operation-logs', label: '商品操作日志' },
+    ],
+  },
 ]
 
 /** 二级菜单：备货发运 */
@@ -60,12 +70,13 @@ const adGroups: MenuGroup[] = [
   },
 ]
 
-const menuGroups: MenuGroup[] = [...stockGroups, ...adGroups]
+const menuGroups: MenuGroup[] = [...followGroups, ...stockGroups, ...adGroups]
 
 const settingItems: MenuItem[] = [
   { index: '/settings/tag-groups', label: '标签组', permission: 'settings:write' },
   { index: '/settings/tags', label: '标签', permission: 'tag:write' },
   { index: '/users', label: '用户管理', permission: 'user:manage' },
+  { index: '/operation-logs', label: '操作日志' },
 ]
 
 const visibleSettingItems = computed(() =>
@@ -74,7 +85,9 @@ const visibleSettingItems = computed(() =>
 
 const activeMenu = computed(() => route.path)
 
-const settingsOpen = computed(() => route.path.startsWith('/settings') || route.path === '/users')
+const settingsOpen = computed(() =>
+  route.path.startsWith('/settings') || route.path === '/users' || route.path === '/operation-logs',
+)
 
 /** 当前路由落在哪些二级菜单内，用于自动展开 */
 const openedGroups = computed(() => {
