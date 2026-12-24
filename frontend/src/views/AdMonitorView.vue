@@ -344,6 +344,18 @@ async function reloadPortfolios() {
   }
 }
 
+/** 默认时间范围：截止最新数据周期的最近 3 个月（数据不足 3 个月时从最早周期开始） */
+function buildDefaultRange(): [string, string] | null {
+  const min = metaData.min_period
+  const max = metaData.max_period
+  if (!min || !max) return null
+  const end = parseDay(max)
+  const target = formatDay(
+    new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 3, end.getUTCDate())),
+  )
+  return [target > min ? target : min, max]
+}
+
 async function loadMeta(resetFilters: boolean) {
   const meta = await fetchAdMonitorMeta()
   metaData.min_period = meta.min_period ?? ''
@@ -352,9 +364,7 @@ async function loadMeta(resetFilters: boolean) {
   metaData.portfolios = meta.portfolios ?? []
   metaData.default_currency = meta.default_currency ?? ''
   if (resetFilters || !dateRange.value) {
-    dateRange.value = metaData.min_period
-      ? [metaData.min_period, metaData.max_period]
-      : null
+    dateRange.value = buildDefaultRange()
   }
   if (!currency.value || (metaData.currencies.length && !metaData.currencies.includes(currency.value))) {
     currency.value = metaData.default_currency || metaData.currencies[0] || ''
@@ -423,9 +433,10 @@ function setMode(value: Mode) {
 const hasFilter = computed(() => {
   const start = dateRange.value?.[0] ?? ''
   const end = dateRange.value?.[1] ?? ''
+  const defaultRange = buildDefaultRange()
   return (
-    start !== metaData.min_period ||
-    end !== metaData.max_period ||
+    start !== (defaultRange?.[0] ?? '') ||
+    end !== (defaultRange?.[1] ?? '') ||
     currency.value !== metaData.default_currency ||
     portfolio.value !== '' ||
     search.value.trim() !== ''
@@ -433,7 +444,7 @@ const hasFilter = computed(() => {
 })
 
 function handleReset() {
-  dateRange.value = metaData.min_period ? [metaData.min_period, metaData.max_period] : null
+  dateRange.value = buildDefaultRange()
   currency.value = metaData.default_currency || metaData.currencies[0] || ''
   portfolio.value = ''
   search.value = ''
