@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS `amazon_data`
     `seller_sku_site`  VARCHAR(200)          DEFAULT NULL COMMENT 'seller_sku + site（账号简称），用于区分同一 SKU 的多账号记录',
     `asin_site`        VARCHAR(100)          DEFAULT NULL COMMENT 'asin + site（账号简称），用于区分同一 ASIN 的多账号记录',
     `site`             VARCHAR(10)           DEFAULT NULL COMMENT '账号简称，取导入模板「简称」列，如 UQM/LCU',
+    `price`            DECIMAL(10, 2)        DEFAULT NULL COMMENT '价格，取导入模板「价格」列',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_asin_sku_site` (`asin`, `seller_sku_site`),
     KEY `idx_status` (`status`),

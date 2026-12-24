@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -86,6 +88,9 @@ public class ProductExcelSynchronizer {
         EXPLICIT_HEADER_TO_COLUMN.put("图片链接", "picture");
         EXPLICIT_HEADER_TO_COLUMN.put("pickture", "picture");
         EXPLICIT_HEADER_TO_COLUMN.put("picture", "picture");
+        EXPLICIT_HEADER_TO_COLUMN.put("价格", "price");
+        EXPLICIT_HEADER_TO_COLUMN.put("售价", "price");
+        EXPLICIT_HEADER_TO_COLUMN.put("单价", "price");
 
         COLUMN_ALIASES.put("asin", List.of("ASIN"));
         COLUMN_ALIASES.put("country_name", List.of("国家"));
@@ -102,6 +107,7 @@ public class ProductExcelSynchronizer {
         COLUMN_ALIASES.put("deal", List.of("活动"));
         COLUMN_ALIASES.put("deal_date", List.of("活动开始时间"));
         COLUMN_ALIASES.put("asin_country", List.of("ASIN+国家"));
+        COLUMN_ALIASES.put("price", List.of("价格", "售价", "单价", "Price"));
     }
 
     private final BasicInfoMapper mapper;
@@ -396,6 +402,9 @@ public class ProductExcelSynchronizer {
     }
 
     private Object normalizeValue(String column, Cell cell) {
+        if ("price".equals(column)) {
+            return normalizePrice(cell);
+        }
         String text = ExcelSupport.cellText(cell);
         if (text == null) {
             return null;
@@ -408,6 +417,25 @@ public class ProductExcelSynchronizer {
             return date == null ? text : date;
         }
         return text;
+    }
+
+    /**
+     * 价格：转成两位小数的数值入库（price 为 DECIMAL(10,2)）。
+     *
+     * <p>兼容数值单元格与带币种符号/千分位/单位的文本（如「¥29.9」「1,299.00 元」）；
+     * 空值或无法解析的文本返回 null，保持库中已有价格不被清空。</p>
+     */
+    private BigDecimal normalizePrice(Cell cell) {
+        BigDecimal decimal = ExcelSupport.cellDecimal(cell);
+        if (decimal == null) {
+            String text = ExcelSupport.cellText(cell);
+            if (text == null) {
+                return null;
+            }
+            String cleaned = text.replaceAll("[¥￥$,\\s元]", "");
+            decimal = RowValues.decimal(cleaned);
+        }
+        return decimal == null ? null : decimal.setScale(2, RoundingMode.HALF_UP);
     }
 
     /**
@@ -529,6 +557,12 @@ public class ProductExcelSynchronizer {
     }
 
     private boolean sameValue(Object current, Object candidate) {
+        // 数值列按数值比较，避免 29.9 与 29.90 被判定为不同而重复更新
+        BigDecimal leftDecimal = RowValues.decimal(RowValues.text(current));
+        BigDecimal rightDecimal = RowValues.decimal(RowValues.text(candidate));
+        if (leftDecimal != null && rightDecimal != null) {
+            return leftDecimal.compareTo(rightDecimal) == 0;
+        }
         String left = RowValues.text(current);
         String right = RowValues.text(candidate);
         return left.equals(right);
