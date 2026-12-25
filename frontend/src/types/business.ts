@@ -254,6 +254,59 @@ export interface OrderImportStats {
   date_end: string
 }
 
+/** 数据概览 · 周度环比：顶部卡片 */
+export interface WeekRatioCard {
+  key: string
+  title: string
+  value: number
+  /** 统计周标签，如 2026W52 */
+  week_label: string
+  /** 对比周标签，如 2026W51 */
+  prev_week_label: string
+  hint: string
+}
+
+export interface WeekRatioWeek {
+  label: string
+  start: string
+  end: string
+  qty: number
+}
+
+export interface WeekRatioSummary {
+  today: string
+  weeks: WeekRatioWeek[]
+  cards: WeekRatioCard[]
+}
+
+/** 数据概览 · 周度环比：增长/下降前十行 */
+export interface WeekRatioItem {
+  rank_no?: number
+  product_name: string
+  link?: string | null
+  operation?: string | null
+  cur_qty: number
+  prev_qty: number
+  prev2_qty: number
+  prev3_qty: number
+  diff_qty: number
+  week_label?: string
+  prev_week_label?: string
+  prev2_week_label?: string
+  prev3_week_label?: string
+  stat_date?: string | null
+}
+
+export interface WeekRatioTable {
+  week_label: string
+  prev_week_label: string
+  prev2_week_label: string
+  prev3_week_label: string
+  direction: 'growth' | 'decline'
+  stat_date?: string | null
+  items: WeekRatioItem[]
+}
+
 export interface OperationLogPage extends PagedPayload {}
 
 export interface OperationTypeOption {

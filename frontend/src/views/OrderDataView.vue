@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { fetchOrderData, fetchOrderFilters, fetchOrderHistory, importOrderExcel } from '@/api/order'
 import { useAuthStore } from '@/stores/auth'
 import { clearParetoCache } from '@/utils/paretoCache'
+import { clearWeekRatioCache } from '@/utils/weekRatioCache'
 import type { OrderDailyOperation, OrderHistory, Row } from '@/types/business'
 
 const auth = useAuthStore()
@@ -149,8 +150,9 @@ async function onFileChange(event: Event) {
     const result = await importOrderExcel(file)
     const stats = result.stats
     importMessage.value = `导入完成：读取 ${stats.input_rows} 条订单，合并写入 ${stats.inserted_rows} 条，替换旧记录 ${stats.replaced_rows} 条，未匹配商品 ${stats.unmatched_rows} 条订单（已保存）；日期 ${stats.date_start} 至 ${stats.date_end}。`
-    // 订单已更新：清空产品帕累托缓存，下次进入数据概览重新请求并缓存
+    // 订单已更新：清空产品帕累托与周度环比缓存，下次进入数据概览重新请求并缓存
     clearParetoCache()
+    clearWeekRatioCache()
     page.value = 1
     await Promise.all([loadOrderData(), loadFilters()])
   } catch (error) {

@@ -1,5 +1,14 @@
 import { request } from './http'
-import type { OrderFilters, OrderHistory, OrderImportStats, OrderOverview, OrderPage, OrderPareto } from '@/types/business'
+import type {
+  OrderFilters,
+  OrderHistory,
+  OrderImportStats,
+  OrderOverview,
+  OrderPage,
+  OrderPareto,
+  WeekRatioSummary,
+  WeekRatioTable,
+} from '@/types/business'
 
 export interface OrderQuery {
   page: number
@@ -25,6 +34,14 @@ export const fetchOrderOverview = () =>
 /** 数据概览 · 产品帕累托：区间内各产品销售额降序 + 累计占比 */
 export const fetchOrderPareto = (params: { start_date?: string; end_date?: string }) =>
   request<OrderPareto>({ url: '/api/order-data/pareto', method: 'get', params })
+
+/** 数据概览 · 周度环比：最近 4 周销量与 4 张实时环比卡片 */
+export const fetchWeekRatioSummary = () =>
+  request<WeekRatioSummary>({ url: '/api/order-data/week-ratio/summary', method: 'get' })
+
+/** 数据概览 · 周度环比：增长/下降前十（读结果表） */
+export const fetchWeekRatioProducts = (direction: 'growth' | 'decline') =>
+  request<WeekRatioTable>({ url: '/api/order-data/week-ratio/products', method: 'get', params: { direction } })
 
 export const importOrderExcel = (file: File) => {
   const form = new FormData()

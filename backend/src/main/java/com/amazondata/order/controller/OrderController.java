@@ -9,7 +9,10 @@ import com.amazondata.order.dto.OrderImportResult;
 import com.amazondata.order.dto.OrderOverview;
 import com.amazondata.order.dto.OrderPage;
 import com.amazondata.order.dto.OrderPareto;
+import com.amazondata.order.dto.WeekRatioSummary;
+import com.amazondata.order.dto.WeekRatioTable;
 import com.amazondata.order.service.OrderService;
+import com.amazondata.order.service.WeekRatioService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,9 +29,11 @@ import org.springframework.web.multipart.MultipartFile;
 public class OrderController {
 
     private final OrderService service;
+    private final WeekRatioService weekRatioService;
 
-    public OrderController(OrderService service) {
+    public OrderController(OrderService service, WeekRatioService weekRatioService) {
         this.service = service;
+        this.weekRatioService = weekRatioService;
     }
 
     @Operation(summary = "订单列表（按最新订单日聚合 30 天）")
@@ -66,6 +71,18 @@ public class OrderController {
     public Result<OrderPareto> pareto(@RequestParam(name = "start_date", defaultValue = "") String startDate,
                                       @RequestParam(name = "end_date", defaultValue = "") String endDate) {
         return Result.ok(service.pareto(startDate, endDate));
+    }
+
+    @Operation(summary = "数据概览 · 周度环比：最近 4 周销量与 4 张实时环比卡片")
+    @GetMapping("/week-ratio/summary")
+    public Result<WeekRatioSummary> weekRatioSummary() {
+        return Result.ok(weekRatioService.summary());
+    }
+
+    @Operation(summary = "数据概览 · 周度环比：增长/下降前十（读 amz_task_week_growth / amz_task_week_decline）")
+    @GetMapping("/week-ratio/products")
+    public Result<WeekRatioTable> weekRatioProducts(@RequestParam(defaultValue = "growth") String direction) {
+        return Result.ok(weekRatioService.products(direction));
     }
 
     @Operation(summary = "导入订单 .xlsx")

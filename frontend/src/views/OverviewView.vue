@@ -3,9 +3,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchOperations } from '@/api/basic'
-import { fetchOrderOverview, fetchOrderPareto } from '@/api/order'
-import type { OrderOverview, OrderPareto } from '@/types/business'
+import { fetchOrderOverview, fetchOrderPareto, fetchWeekRatioProducts, fetchWeekRatioSummary } from '@/api/order'
+import type { OrderOverview, OrderPareto, WeekRatioSummary, WeekRatioTable } from '@/types/business'
 import { getParetoCache, paretoCacheKey, setParetoCache } from '@/utils/paretoCache'
+import { clearWeekRatioCache, getWeekRatioCache, setWeekRatioCache, weekRatioCacheKey } from '@/utils/weekRatioCache'
 
 interface Card {
   key: string
@@ -105,6 +106,117 @@ function handleParetoRangeChange() {
   loadPareto(false)
 }
 
+// ----------------------------- 周度环比（实时汇总 + 结果表前十） -----------------------------
+const weekSummary = ref<WeekRatioSummary | null>(null)
+const weekGrowth = ref<WeekRatioTable | null>(null)
+const weekDecline = ref<WeekRatioTable | null>(null)
+const weekSummaryLoading = ref(false)
+const weekTableLoading = ref(false)
+const weekError = ref('')
+
+/** 四张卡片文案：{周标签}-Week周环比 / {周标签}-Week销量，副标题保留中文说明 */
+const weekCards = computed(() => {
+  const cards = weekSummary.value?.cards ?? []
+  return cards.map((card) => ({
+    key: card.key,
+    value: card.value,
+    label: card.key === 'this_qty' ? `${card.week_label}-Week销量` : `${card.week_label}-Week周环比`,
+    hint: card.key === 'this_qty' ? card.hint : `${card.title} · ${card.hint}`,
+  }))
+})
+
+const weekTableMeta = computed(() => {
+  const t = weekGrowth.value ?? weekDecline.value
+  if (!t) return null
+  return {
+    cur: t.week_label,
+    prev: t.prev_week_label,
+    prev2: t.prev2_week_label,
+    prev3: t.prev3_week_label,
+    statDate: t.stat_date ?? '',
+  }
+})
+
+/** 两张前十表共用同一套周标签表头，保证左右列宽一致 */
+function weekQtyHeaders(meta: { prev3: string; prev2: string; prev: string; cur: string }) {
+  return [
+    { key: 'prev3_qty', label: `${meta.prev3}-Week销量` },
+    { key: 'prev2_qty', label: `${meta.prev2}-Week销量` },
+    { key: 'prev_qty', label: `${meta.prev}-Week销量` },
+    { key: 'cur_qty', label: `${meta.cur}-Week销量` },
+  ] as const
+}
+
+async function loadWeekSummary(force = false) {
+  const key = weekRatioCacheKey('summary')
+  if (!force) {
+    const cached = getWeekRatioCache<WeekRatioSummary>(key)
+    if (cached) {
+      weekSummary.value = cached
+      weekError.value = ''
+      return
+    }
+  }
+  weekSummaryLoading.value = true
+  weekError.value = ''
+  try {
+    const result = await fetchWeekRatioSummary()
+    setWeekRatioCache(key, result)
+    weekSummary.value = result
+  } catch (error) {
+    weekError.value = (error as Error).message
+  } finally {
+    weekSummaryLoading.value = false
+  }
+}
+
+async function loadWeekTables(force = false) {
+  const targets: Array<{ dir: 'growth' | 'decline'; target: { value: WeekRatioTable | null } }> = [
+    { dir: 'growth', target: weekGrowth },
+    { dir: 'decline', target: weekDecline },
+  ]
+  const pending = targets.filter(({ dir, target }) => {
+    if (force) return true
+    const cached = getWeekRatioCache<WeekRatioTable>(weekRatioCacheKey(`table:${dir}`))
+    if (cached) {
+      target.value = cached
+      return false
+    }
+    return true
+  })
+  if (!pending.length) {
+    weekError.value = ''
+    return
+  }
+  weekTableLoading.value = true
+  try {
+    await Promise.all(
+      pending.map(async ({ dir, target }) => {
+        const result = await fetchWeekRatioProducts(dir)
+        setWeekRatioCache(weekRatioCacheKey(`table:${dir}`), result)
+        target.value = result
+      }),
+    )
+    weekError.value = ''
+  } catch (error) {
+    weekError.value = (error as Error).message
+  } finally {
+    weekTableLoading.value = false
+  }
+}
+
+async function loadWeekRatio(force = false) {
+  // 与产品帕累托一致：异步加载，不阻塞概览主体展示；命中客户端缓存直接展示
+  void loadWeekSummary(force)
+  void loadWeekTables(force)
+}
+
+/** 手动重算当周前十结果表（后端 DELETE + INSERT 后重新读取） */
+async function handleWeekRefresh() {
+  clearWeekRatioCache()
+  await Promise.all([loadWeekSummary(true), loadWeekTables(true)])
+}
+
 const summary = reactive<Record<string, number>>({})
 
 const sections = reactive<Section[]>([
@@ -155,6 +267,8 @@ async function loadOverview(forcePareto = false) {
     loaded.value = true
     // 产品帕累托异步加载（不阻塞概览主体展示），命中缓存则直接展示
     void loadPareto(forcePareto)
+    // 周度环比同样异步加载：四卡片实时查询，两张前十表读 amz_task_week_* 结果表
+    void loadWeekRatio(forcePareto)
   } catch (error) {
     errorMessage.value = (error as Error).message
     ElMessage.error(`数据概览加载失败：${(error as Error).message}`)
@@ -656,6 +770,102 @@ onMounted(() => {
       </div>
     </section>
 
+    <section class="section week-ratio-section">
+      <div class="section-heading week-ratio-head">
+        <h2>周度环比</h2>
+        <span v-if="weekTableMeta" class="section-meta">
+          统计周 {{ weekTableMeta.cur }} 对比 {{ weekTableMeta.prev }}
+          <template v-if="weekTableMeta.statDate"> · 统计日 {{ weekTableMeta.statDate }}</template>
+        </span>
+        <el-button class="week-ratio-refresh" size="small" type="primary" plain :loading="weekSummaryLoading || weekTableLoading" @click="handleWeekRefresh">
+          重新计算
+        </el-button>
+      </div>
+
+      <el-alert v-if="weekError" :title="`周度环比加载失败：${weekError}`" type="error" show-icon :closable="false" />
+
+      <div class="week-cards" v-loading="weekSummaryLoading">
+        <div v-for="card in weekCards" :key="card.key" class="week-card" :title="card.hint">
+          <span class="week-card-label">{{ card.label }}</span>
+          <span class="week-card-value" :class="card.key === 'this_qty' ? '' : card.value > 0 ? 'up' : card.value < 0 ? 'down' : ''">
+            {{ card.value > 0 && card.key !== 'this_qty' ? '+' : '' }}{{ card.value.toLocaleString('en-US') }}
+          </span>
+          <span class="week-card-hint">{{ card.hint }}</span>
+        </div>
+      </div>
+
+      <div class="week-tables" v-loading="weekTableLoading">
+        <div class="week-table-block">
+          <div class="week-table-title">
+            <span class="dot up"></span>周环比增长前十
+          </div>
+          <el-table :data="weekGrowth?.items ?? []" size="small" border height="360" empty-text="本周暂无增长产品">
+            <el-table-column prop="product_name" label="中文名" min-width="120" show-overflow-tooltip />
+            <el-table-column label="运营" width="76" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.operation || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="链接" width="84" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-link v-if="row.link" :href="row.link" target="_blank" rel="noopener" type="primary" :underline="false">打开链接</el-link>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              v-for="col in weekQtyHeaders(weekTableMeta ?? { prev3: '', prev2: '', prev: '', cur: '' })"
+              :key="col.key"
+              :prop="col.key"
+              :label="col.label"
+              width="96"
+              align="right"
+            />
+            <el-table-column :label="`${weekTableMeta?.cur ?? ''}-Week周环比`" width="116" align="right">
+              <template #default="{ row }">
+                <span :class="row.diff_qty > 0 ? 'diff up' : row.diff_qty < 0 ? 'diff down' : 'diff'">
+                  {{ row.diff_qty > 0 ? '+' : '' }}{{ row.diff_qty }}
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div class="week-table-block">
+          <div class="week-table-title">
+            <span class="dot down"></span>周环比下降前十
+          </div>
+          <el-table :data="weekDecline?.items ?? []" size="small" border height="360" empty-text="本周暂无下降产品">
+            <el-table-column prop="product_name" label="中文名" min-width="120" show-overflow-tooltip />
+            <el-table-column label="运营" width="76" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.operation || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="链接" width="84" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-link v-if="row.link" :href="row.link" target="_blank" rel="noopener" type="primary" :underline="false">打开链接</el-link>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              v-for="col in weekQtyHeaders(weekTableMeta ?? { prev3: '', prev2: '', prev: '', cur: '' })"
+              :key="col.key"
+              :prop="col.key"
+              :label="col.label"
+              width="96"
+              align="right"
+            />
+            <el-table-column :label="`${weekTableMeta?.cur ?? ''}-Week周环比`" width="116" align="right">
+              <template #default="{ row }">
+                <span :class="row.diff_qty > 0 ? 'diff up' : row.diff_qty < 0 ? 'diff down' : 'diff'">
+                  {{ row.diff_qty > 0 ? '+' : '' }}{{ row.diff_qty }}
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+      <p class="week-ratio-note">
+        增长/下降前十由每日 00:10 定时任务写入 <code>amz_task_week_growth</code> / <code>amz_task_week_decline</code> 结果表，页面直接读取结果表；四张卡片为实时计算。
+      </p>
+    </section>
+
     <div v-if="loaded && !loading" class="footnote">数据来自订单表汇总字段。</div>
   </div>
 </template>
@@ -887,5 +1097,116 @@ onMounted(() => {
   margin: 8px 0 0;
   font-size: 12px;
   color: #b26a00;
+}
+
+/* ----------------------------- 周度环比 ----------------------------- */
+.week-ratio-head {
+  margin-bottom: 10px;
+}
+
+.week-ratio-refresh {
+  margin-left: auto;
+}
+
+.week-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.week-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  background: #fafcff;
+}
+
+.week-card-label {
+  font-size: 13px;
+  color: #606266;
+}
+
+.week-card-value {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: #1f2733;
+}
+
+/* 中文习惯：涨红跌绿 */
+.week-card-value.up,
+.diff.up {
+  color: #f56c6c;
+}
+
+.week-card-value.down,
+.diff.down {
+  color: #2f9e6e;
+}
+
+.week-card-hint {
+  font-size: 12px;
+  color: #a8abb2;
+}
+
+.week-tables {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.week-table-block {
+  min-width: 0;
+}
+
+.week-table-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c0c4cc;
+}
+
+.dot.up {
+  background: #f56c6c;
+}
+
+.dot.down {
+  background: #2f9e6e;
+}
+
+.week-ratio-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #a8abb2;
+}
+
+.week-ratio-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #909399;
+}
+
+@media (max-width: 1200px) {
+  .week-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .week-tables {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

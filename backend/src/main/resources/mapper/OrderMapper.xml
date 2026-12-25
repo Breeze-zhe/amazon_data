@@ -143,6 +143,29 @@
         ORDER BY `sales` DESC, `product`
     </select>
 
+    <!-- 产品订单数周环比：连续 4 个自然周各产品销量（w3 最早、w0 为统计周） -->
+    <select id="selectProductWeekTotals" resultType="java.util.LinkedHashMap">
+        SELECT COALESCE(NULLIF(TRIM(p.`name`), ''), NULLIF(TRIM(o.`product_name`), ''), o.`asin`) AS `product_name`,
+               MAX(p.`link`) AS `link`,
+               MAX(p.`operation`) AS `operation`,
+               SUM(CASE WHEN o.`order_day` BETWEEN #{w3s} AND #{w3e} THEN o.`package_count` ELSE 0 END) AS `w3_qty`,
+               SUM(CASE WHEN o.`order_day` BETWEEN #{w2s} AND #{w2e} THEN o.`package_count` ELSE 0 END) AS `w2_qty`,
+               SUM(CASE WHEN o.`order_day` BETWEEN #{w1s} AND #{w1e} THEN o.`package_count` ELSE 0 END) AS `w1_qty`,
+               SUM(CASE WHEN o.`order_day` BETWEEN #{w0s} AND #{w0e} THEN o.`package_count` ELSE 0 END) AS `w0_qty`
+        FROM `amz_order_asin_day` o
+        LEFT JOIN (
+            SELECT `asin_site`,
+                   MAX(`link`) AS `link`,
+                   MAX(`operation`) AS `operation`,
+                   MAX(NULLIF(TRIM(`name`), '')) AS `name`
+            FROM `amazon_data`
+            WHERE `asin_site` IS NOT NULL AND `asin_site` &lt;&gt; ''
+            GROUP BY `asin_site`
+        ) p ON p.`asin_site` = o.`asin_site`
+        WHERE o.`order_day` BETWEEN #{w3s} AND #{w0e}
+        GROUP BY COALESCE(NULLIF(TRIM(p.`name`), ''), NULLIF(TRIM(o.`product_name`), ''), o.`asin`)
+    </select>
+
     <select id="selectKnownAsinCountries" resultType="string">
         SELECT DISTINCT `asin_country` FROM `amazon_data` WHERE `asin_country` IS NOT NULL
     </select>

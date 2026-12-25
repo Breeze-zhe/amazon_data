@@ -69,6 +69,20 @@ public interface OrderMapper {
     List<Map<String, Object>> selectParetoSales(@Param("start") LocalDate start,
                                                 @Param("end") LocalDate end);
 
+    /**
+     * 产品订单数周环比：连续 4 个自然周（w3 最早、w0 为统计周）各产品销量（package_count 求和）。
+     * 产品名取基本信息表 name（未匹配时按订单产品名兜底），并带出 link / operation；
+     * 元素为 {product_name, link, operation, w3_qty, w2_qty, w1_qty, w0_qty}。
+     */
+    List<Map<String, Object>> selectProductWeekTotals(@Param("w3s") LocalDate w3s,
+                                                      @Param("w3e") LocalDate w3e,
+                                                      @Param("w2s") LocalDate w2s,
+                                                      @Param("w2e") LocalDate w2e,
+                                                      @Param("w1s") LocalDate w1s,
+                                                      @Param("w1e") LocalDate w1e,
+                                                      @Param("w0s") LocalDate w0s,
+                                                      @Param("w0e") LocalDate w0e);
+
     List<String> selectKnownAsinCountries();
 
     /** ASIN → 中文国家名（多行，同 ASIN 多国家时优先取启用中的），用于补齐订单 Excel 中未填国家的行。 */

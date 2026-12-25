@@ -15,6 +15,7 @@ import com.amazondata.order.dto.OrderPareto;
 import com.amazondata.order.importer.OrderExcelParser;
 import com.amazondata.order.mapper.OrderMapper;
 import com.amazondata.order.service.OrderService;
+import com.amazondata.order.service.WeekRatioService;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -46,13 +47,15 @@ public class OrderServiceImpl implements OrderService {
     private final OrderExcelParser parser;
     private final AmazonProperties properties;
     private final JdbcTemplate jdbcTemplate;
+    private final WeekRatioService weekRatioService;
 
     public OrderServiceImpl(OrderMapper mapper, OrderExcelParser parser, AmazonProperties properties,
-                            JdbcTemplate jdbcTemplate) {
+                            JdbcTemplate jdbcTemplate, WeekRatioService weekRatioService) {
         this.mapper = mapper;
         this.parser = parser;
         this.properties = properties;
         this.jdbcTemplate = jdbcTemplate;
+        this.weekRatioService = weekRatioService;
     }
 
     @Override
@@ -363,6 +366,14 @@ public class OrderServiceImpl implements OrderService {
             OrderImportResult result = new OrderImportResult(replaceOrders(records));
             // 订单更新后清空产品帕累托缓存，下次请求重新计算再缓存
             paretoCache.clear();
+            // 订单更新后重算当周周环比增长/下降前十结果表，保证概览读取到最新数据
+            try {
+                weekRatioService.refreshCurrentWeek();
+            } catch (Exception ex) {
+                // 结果表重算失败不影响导入结果；定时任务与查询时兜底补算会再次刷新
+                org.slf4j.LoggerFactory.getLogger(OrderServiceImpl.class)
+                        .warn("订单导入后刷新周环比结果表失败：{}", ex.getMessage(), ex);
+            }
             return result;
         } catch (IOException ex) {
             throw BizException.serverError("读取上传文件失败：" + ex.getMessage());
