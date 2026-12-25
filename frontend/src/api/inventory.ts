@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { InventoryAnalysis, InventoryForecast, InventoryPage } from '@/types/business'
+import type { InventoryAnalysis, InventoryForecast, InventoryKpi, InventoryPage } from '@/types/business'
 
 export interface InventoryQuery {
   page: number
@@ -53,3 +53,19 @@ export interface InventoryForecastQuery {
 
 export const fetchInventoryForecast = (params: InventoryForecastQuery) =>
   request<InventoryForecast>({ url: '/api/inventory-data/analysis/forecast', method: 'get', params })
+
+/** 库存基础概览 · 运营维度核心库存 KPI（operation 为空表示全部，数据权限由后端按登录用户过滤） */
+export const fetchInventoryKpiByOperation = (operation = '') =>
+  request<InventoryKpi>({
+    url: '/api/inventory-data/kpi/by-operation',
+    method: 'get',
+    params: { operation },
+  })
+
+/** 库存基础概览 · 区域维度核心库存 KPI（operation 为运营筛选，空表示全部） */
+export const fetchInventoryKpiByRegion = (operation = '') =>
+  request<InventoryKpi>({
+    url: '/api/inventory-data/kpi/by-region',
+    method: 'get',
+    params: { operation },
+  })

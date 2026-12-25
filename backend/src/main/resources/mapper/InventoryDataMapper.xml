@@ -268,4 +268,83 @@
           AND `order_day` BETWEEN #{start} AND #{end}
     </select>
 
+    <!-- ==================== 库存基础概览 · 核心库存 KPI ==================== -->
+
+    <!-- 库龄90以上数量：91-180 + 181-270 + 271-365 + 365以上(非美英欧) + 366-455(美英欧) + 456以上(美英欧) -->
+    <sql id="kpiQty90">
+        COALESCE(d.`age_91_180`, 0) + COALESCE(d.`age_181_270`, 0) + COALESCE(d.`age_271_365`, 0)
+        + COALESCE(d.`age_365_plus_non_us_eu`, 0) + COALESCE(d.`age_366_455_us_eu`, 0)
+        + COALESCE(d.`age_456_plus_us_eu`, 0)
+    </sql>
+
+    <!-- 冗余库存数量：181-270 + 271-365 + 365以上(非美英欧) + 366-455(美英欧) + 456以上(美英欧) -->
+    <sql id="kpiRedundant">
+        COALESCE(d.`age_181_270`, 0) + COALESCE(d.`age_271_365`, 0)
+        + COALESCE(d.`age_365_plus_non_us_eu`, 0) + COALESCE(d.`age_366_455_us_eu`, 0)
+        + COALESCE(d.`age_456_plus_us_eu`, 0)
+    </sql>
+
+    <!-- 库存快照（最近一次导入日期）+ 关联基本信息表的运营/站点；scope 为数据权限（运营角色） -->
+    <sql id="kpiFrom">
+        FROM `amz_inventory_data` d
+        LEFT JOIN (
+            SELECT `seller_sku_site`,
+                   MAX(NULLIF(TRIM(`operation`), '')) AS `operation`,
+                   MAX(NULLIF(TRIM(`site`), '')) AS `site`
+            FROM `amazon_data`
+            WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` != ''
+            GROUP BY `seller_sku_site`
+        ) op ON op.`seller_sku_site` = d.`seller_sku_site`
+        WHERE d.`import_date` = (SELECT MAX(`import_date`) FROM `amz_inventory_data`)
+        <if test="operation != null and operation != ''">
+            AND TRIM(op.`operation`) = #{operation}
+        </if>
+        <if test="scope != null and scope != ''">
+            AND (op.`operation` IS NULL OR TRIM(op.`operation`) = '' OR TRIM(op.`operation`) = #{scope})
+        </if>
+    </sql>
+
+    <!-- 区域：按站点归并（us 美国 / ca 加拿大 / mx 墨西哥 / au 澳洲 / jp 日本 / 欧洲五国 欧洲） -->
+    <sql id="kpiRegion">
+        CASE LOWER(COALESCE(NULLIF(TRIM(d.`site`), ''), op.`site`, ''))
+            WHEN 'us' THEN '美国'
+            WHEN 'ca' THEN '加拿大'
+            WHEN 'mx' THEN '墨西哥'
+            WHEN 'jp' THEN '日本'
+            WHEN 'au' THEN '澳洲'
+            WHEN 'uk' THEN '欧洲'
+            WHEN 'de' THEN '欧洲'
+            WHEN 'fr' THEN '欧洲'
+            WHEN 'es' THEN '欧洲'
+            WHEN 'it' THEN '欧洲'
+            ELSE '其他'
+        END
+    </sql>
+
+    <!-- 运营维度核心库存 KPI：按运营分组，按在库库存金额降序 -->
+    <select id="selectKpiByOperation" resultType="java.util.LinkedHashMap">
+        SELECT COALESCE(NULLIF(TRIM(op.`operation`), ''), '未分配') AS `name`,
+               COALESCE(SUM(<include refid="kpiQty90"/>), 0) AS `qty90`,
+               ROUND(COALESCE(SUM((<include refid="kpiQty90"/>) * COALESCE(d.`purchase_cost`, 0)), 0), 2) AS `amount90`,
+               COALESCE(SUM(<include refid="kpiRedundant"/>), 0) AS `redundant_qty`,
+               ROUND(COALESCE(SUM((<include refid="kpiRedundant"/>) * COALESCE(d.`purchase_cost`, 0)), 0), 2) AS `redundant_amount`,
+               ROUND(COALESCE(SUM(COALESCE(d.`in_stock`, 0) * COALESCE(d.`purchase_cost`, 0)), 0), 2) AS `in_stock_amount`
+        <include refid="kpiFrom"/>
+        GROUP BY COALESCE(NULLIF(TRIM(op.`operation`), ''), '未分配')
+        ORDER BY `in_stock_amount` DESC, `name` ASC
+    </select>
+
+    <!-- 区域维度核心库存 KPI：按区域分组，按库龄90+金额占比降序 -->
+    <select id="selectKpiByRegion" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="kpiRegion"/> AS `name`,
+               COALESCE(SUM(<include refid="kpiQty90"/>), 0) AS `qty90`,
+               ROUND(COALESCE(SUM((<include refid="kpiQty90"/>) * COALESCE(d.`purchase_cost`, 0)), 0), 2) AS `amount90`,
+               COALESCE(SUM(<include refid="kpiRedundant"/>), 0) AS `redundant_qty`,
+               ROUND(COALESCE(SUM((<include refid="kpiRedundant"/>) * COALESCE(d.`purchase_cost`, 0)), 0), 2) AS `redundant_amount`,
+               ROUND(COALESCE(SUM(COALESCE(d.`in_stock`, 0) * COALESCE(d.`purchase_cost`, 0)), 0), 2) AS `in_stock_amount`
+        <include refid="kpiFrom"/>
+        GROUP BY <include refid="kpiRegion"/>
+        ORDER BY (`amount90` / NULLIF(`in_stock_amount`, 0)) DESC, `name` ASC
+    </select>
+
 </mapper>

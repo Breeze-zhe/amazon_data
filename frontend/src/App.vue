@@ -64,6 +64,7 @@ const inventoryGroups: MenuGroup[] = [
     label: '库存管理',
     icon: 'I',
     children: [
+      { index: '/inventory-overview', label: '基础概览' },
       { index: '/inventory-list', label: '库存列表' },
       { index: '/inventory-analysis', label: '库存分析' },
     ],

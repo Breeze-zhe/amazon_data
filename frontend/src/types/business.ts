@@ -307,6 +307,27 @@ export interface WeekRatioTable {
   items: WeekRatioItem[]
 }
 
+/** 库存基础概览 · 核心库存 KPI 行 */
+export interface InventoryKpiRow {
+  name: string
+  qty90: number
+  amount90: number
+  /** 库龄90+金额占比（%） */
+  ratio90: number
+  redundant_qty: number
+  redundant_amount: number
+  /** 冗余金额占比（%） */
+  redundant_ratio: number
+  in_stock_amount: number
+}
+
+export interface InventoryKpi {
+  import_date: string
+  operation: string
+  rows: InventoryKpiRow[]
+  total: InventoryKpiRow
+}
+
 export interface OperationLogPage extends PagedPayload {}
 
 export interface OperationTypeOption {

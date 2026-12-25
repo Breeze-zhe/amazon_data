@@ -85,4 +85,19 @@ public interface InventoryDataMapper {
                                         @Param("account") String account,
                                         @Param("start") String start,
                                         @Param("end") String end);
+
+    /**
+     * 库存基础概览 · 运营维度核心库存 KPI：按运营分组。
+     * 元素为 {name, qty90, amount90, redundant_qty, redundant_amount, in_stock_amount}。
+     * operation 为运营筛选（空表示全部），scope 为数据权限（运营角色）。
+     */
+    List<Map<String, Object>> selectKpiByOperation(@Param("operation") String operation,
+                                                   @Param("scope") String scope);
+
+    /**
+     * 库存基础概览 · 区域维度核心库存 KPI：按区域分组。
+     * 元素结构同 {@link #selectKpiByOperation}。
+     */
+    List<Map<String, Object>> selectKpiByRegion(@Param("operation") String operation,
+                                                @Param("scope") String scope);
 }

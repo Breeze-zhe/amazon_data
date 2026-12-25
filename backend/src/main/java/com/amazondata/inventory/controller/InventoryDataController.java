@@ -7,9 +7,11 @@ import com.amazondata.inventory.dto.InventoryAnalysis;
 import com.amazondata.inventory.dto.InventoryForecast;
 import com.amazondata.inventory.dto.InventoryIgnoreRequest;
 import com.amazondata.inventory.dto.InventoryImportResult;
+import com.amazondata.inventory.dto.InventoryKpi;
 import com.amazondata.inventory.dto.InventoryPage;
 import com.amazondata.inventory.service.InventoryAnalysisService;
 import com.amazondata.inventory.service.InventoryDataService;
+import com.amazondata.inventory.service.InventoryKpiService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,10 +30,25 @@ public class InventoryDataController {
 
     private final InventoryDataService service;
     private final InventoryAnalysisService analysisService;
+    private final InventoryKpiService kpiService;
 
-    public InventoryDataController(InventoryDataService service, InventoryAnalysisService analysisService) {
+    public InventoryDataController(InventoryDataService service, InventoryAnalysisService analysisService,
+                                   InventoryKpiService kpiService) {
         this.service = service;
         this.analysisService = analysisService;
+        this.kpiService = kpiService;
+    }
+
+    @Operation(summary = "库存基础概览 · 运营维度核心库存 KPI（按运营分组，支持运营筛选与数据权限）")
+    @GetMapping("/kpi/by-operation")
+    public Result<InventoryKpi> kpiByOperation(@RequestParam(defaultValue = "") String operation) {
+        return Result.ok(kpiService.byOperation(operation));
+    }
+
+    @Operation(summary = "库存基础概览 · 区域维度核心库存 KPI（按区域分组，支持运营筛选与数据权限）")
+    @GetMapping("/kpi/by-region")
+    public Result<InventoryKpi> kpiByRegion(@RequestParam(defaultValue = "") String operation) {
+        return Result.ok(kpiService.byRegion(operation));
     }
 
     @Operation(summary = "库存分析（断货预测）")

@@ -103,10 +103,13 @@ public class InventoryDataServiceImpl implements InventoryDataService {
 
     private final InventoryDataMapper mapper;
     private final JdbcTemplate jdbcTemplate;
+    private final com.amazondata.inventory.service.InventoryKpiService kpiService;
 
-    public InventoryDataServiceImpl(InventoryDataMapper mapper, JdbcTemplate jdbcTemplate) {
+    public InventoryDataServiceImpl(InventoryDataMapper mapper, JdbcTemplate jdbcTemplate,
+                                    com.amazondata.inventory.service.InventoryKpiService kpiService) {
         this.mapper = mapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.kpiService = kpiService;
     }
 
     @Override
@@ -293,6 +296,8 @@ public class InventoryDataServiceImpl implements InventoryDataService {
         String message = String.format(
                 "库存数据导入完成：读取 %d 个文件共 %d 行，匹配基本信息表入库 %d 条，未匹配过滤 %d 行，缺少关键字段 %d 行，导入日期 %s",
                 fileCount, totalRows, inserted, skippedUnmatched, skippedMissingSku, importDateText);
+        // 库存更新后清空基础概览 KPI 缓存，下次查询重新计算并缓存
+        kpiService.clearCache();
         return new InventoryImportResult(stats, new ArrayList<>(missingHeaders), message);
     }
 

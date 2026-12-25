@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchInventoryRows, importInventoryFiles } from '@/api/inventory'
+import { clearInventoryKpiCache } from '@/utils/inventoryKpiCache'
 import type { InventoryRow, InventorySummary } from '@/types/business'
 
 interface TableColumn {
@@ -146,6 +147,8 @@ async function onImportFileChange(event: Event) {
     if (result.missing_headers?.length) {
       ElMessage.warning(`文件缺少列：${result.missing_headers.join('、')}`)
     }
+    // 库存已更新：清空基础概览 KPI 缓存，下次进入基础概览重新请求并缓存
+    clearInventoryKpiCache()
     page.value = 1
     importDate.value = ''
     await loadRows()
