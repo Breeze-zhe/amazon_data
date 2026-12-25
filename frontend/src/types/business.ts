@@ -214,6 +214,14 @@ export interface OrderOverview {
   end_date: string
   total_orders: number
   points: OrderOverviewPoint[]
+  this_week_sales: number
+  last_week_sales: number
+  last_month_sales: number
+  this_month_sales: number
+  this_week_range: string
+  last_week_range: string
+  last_month_range: string
+  this_month_range: string
 }
 
 export interface OrderImportStats {

@@ -2,11 +2,9 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { fetchBasicInfo, fetchOperations } from '@/api/basic'
+import { fetchOperations } from '@/api/basic'
 import { fetchDayData } from '@/api/daydata'
 import { fetchOrderOverview } from '@/api/order'
-import { fetchStockData } from '@/api/stock'
-import { fetchTodoList } from '@/api/todo'
 import type { OrderOverview } from '@/types/business'
 
 interface Card {
@@ -28,7 +26,6 @@ const router = useRouter()
 const loading = ref(false)
 const loaded = ref(false)
 const errorMessage = ref('')
-const stockDate = ref('')
 const dayDate = ref('')
 
 const orderOverview = ref<OrderOverview | null>(null)
@@ -42,65 +39,51 @@ const sections = reactive<Section[]>([
     cards: [
       { key: 'yesterday_orders', label: '昨日订单量', hint: 'amz_order_asin_day 昨日包裹数合计', view: '/order-data', value: 0 },
       { key: 'yesterday_sales', label: '昨日销售额', hint: '昨日订单量 × 基本信息表对应链接价格（USD）', view: '/order-data', value: 0 },
-    ],
-  },
-  {
-    key: 'basic',
-    label: '基本信息',
-    cards: [
-      { key: 'senior_a_missing', label: 'A+未创作', hint: 'A+ 字段为“无”', view: '/basic-info', metric: 'senior_a_missing', value: 0 },
-      { key: 'deal_active', label: '活动开启', hint: '活动状态为开启', view: '/basic-info', metric: 'deal_active', value: 0 },
-      { key: 'title_unmodified', label: '标题未修改', hint: '标题状态为“未修改”', view: '/basic-info', metric: 'title_unmodified', value: 0 },
-    ],
-  },
-  {
-    key: 'todo',
-    label: '待办事项',
-    cards: [
-      { key: 'todo_pending', label: '待办数', hint: '尚未完成的待办事项', view: '/todo-list', metric: 'pending', value: 0 },
+      { key: 'this_week_sales', label: '本周销售额', hint: '本周（周一至今日）销售额（USD）', view: '/order-data', value: 0 },
+      { key: 'last_week_sales', label: '上周销售额', hint: '上周（上周一至上周日）销售额（USD）', view: '/order-data', value: 0 },
+      { key: 'last_month_sales', label: '上月销售额', hint: '上月（上月1日至月末）销售额（USD）', view: '/order-data', value: 0 },
+      { key: 'this_month_sales', label: '本月销售额', hint: '本月（本月1日至今日）销售额（USD）', view: '/order-data', value: 0 },
     ],
   },
   {
     key: 'day',
-    label: '日数据风险与关注',
+    label: '日跟进风险项',
     cards: [
       { key: 'risk_count', label: '风险项', hint: '价格变化或购物车无', view: '/day-data', metric: 'risk', value: 0 },
-      { key: 'attention_count', label: '关注项', hint: '排名、星级、评论或数据缺失', view: '/day-data', metric: 'attention', value: 0 },
-    ],
-  },
-  {
-    key: 'stock',
-    label: '库存跟进',
-    cards: [
-      { key: 'pending_order', label: '厚存建单数', hint: '厚街待建单数量 > 0', view: '/stock-data', metric: 'pending_order', value: 0 },
-      { key: 'adjustment_amount', label: '调整数', hint: '调整量待备货数量 > 0', view: '/stock-data', metric: 'adjustment_amount', value: 0 },
-      { key: 'overdue_reassignment', label: '超期改派数', hint: '货件超期关闭等待改派数量 > 0', view: '/stock-data', metric: 'overdue_reassignment', value: 0 },
-      { key: 'stocking_method', label: '备货数', hint: '销售建议头程方式不为空', view: '/stock-data', metric: 'stocking_method', value: 0 },
     ],
   },
 ])
+
+/** 销售额卡片对应的日期区间文案 */
+function salesRange(key: string): string {
+  const o = orderOverview.value
+  if (!o) return ''
+  if (key === 'this_week_sales') return o.this_week_range
+  if (key === 'last_week_sales') return o.last_week_range
+  if (key === 'last_month_sales') return o.last_month_range
+  if (key === 'this_month_sales') return o.this_month_range
+  return ''
+}
 
 async function loadOverview() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [basic, todo, day, stock, order] = await Promise.all([
-      fetchBasicInfo({ page: 1, page_size: 1 }),
-      fetchTodoList('pending'),
+    const [day, order] = await Promise.all([
       fetchDayData({ page: 1, page_size: 1, metric: 'all' }),
-      fetchStockData({ page: 1, page_size: 1 }),
       fetchOrderOverview(),
     ])
     orderOverview.value = order
-    Object.assign(summary, basic.summary ?? {}, {
-      todo_pending: todo.total ?? 0,
+    Object.assign(summary, {
       ...(day.summary ?? {}),
-      ...(stock.summary ?? {}),
       yesterday_orders: order.yesterday_orders ?? 0,
       yesterday_sales: order.yesterday_sales ?? 0,
+      this_week_sales: order.this_week_sales ?? 0,
+      last_week_sales: order.last_week_sales ?? 0,
+      last_month_sales: order.last_month_sales ?? 0,
+      this_month_sales: order.this_month_sales ?? 0,
     })
     dayDate.value = day.date || ''
-    stockDate.value = stock.date || ''
     sections.forEach((section) =>
       section.cards.forEach((card) => {
         card.value = summary[card.key] ?? 0
@@ -243,7 +226,6 @@ onMounted(() => {
     <section v-for="section in sections" :key="section.key" class="section">
       <div class="section-heading">
         <h2>{{ section.label }}</h2>
-        <span v-if="section.key === 'stock' && stockDate" class="section-meta">库存日期：{{ stockDate }}</span>
         <span v-if="section.key === 'day' && dayDate" class="section-meta">数据日期：{{ dayDate }}</span>
         <span v-if="section.key === 'order' && orderOverview" class="section-meta">
           统计区间：{{ orderOverview.start_date }} 至 {{ orderOverview.end_date }}
@@ -251,7 +233,7 @@ onMounted(() => {
       </div>
       <div class="cards">
         <button
-          v-for="card in section.cards"
+          v-for="card in section.key === 'order' ? section.cards.slice(0, 2) : section.cards"
           :key="card.key"
           type="button"
           class="overview-card"
@@ -260,7 +242,7 @@ onMounted(() => {
           @click="openCard(card)"
         >
           <span class="card-label">{{ card.label }}</span>
-          <span class="card-value">{{ card.key === 'yesterday_sales' ? money(card.value) : card.value }}</span>
+          <span class="card-value">{{ card.key.endsWith('_sales') ? money(card.value) : card.value }}</span>
           <span v-if="section.key === 'order' && card.key === 'yesterday_orders'" class="card-hint">
             昨日（{{ orderOverview?.yesterday ?? '—' }}）共 {{ yesterdayText }} 单
           </span>
@@ -268,6 +250,23 @@ onMounted(() => {
             昨日（{{ orderOverview?.yesterday ?? '—' }}）销售额（USD）
           </span>
           <span v-else class="card-hint">{{ card.hint }}</span>
+        </button>
+      </div>
+
+      <div v-if="section.key === 'order'" class="cards sales-cards">
+        <button
+          v-for="card in section.cards.slice(2)"
+          :key="card.key"
+          type="button"
+          class="overview-card card-order sales-card"
+          :title="card.hint"
+          @click="openCard(card)"
+        >
+          <span class="card-label">{{ card.label }}</span>
+          <span class="card-value">{{ money(card.value) }}</span>
+          <span class="card-hint">
+            <template v-if="salesRange(card.key)">{{ salesRange(card.key) }} · </template>销售额（USD）
+          </span>
         </button>
       </div>
 
@@ -369,7 +368,7 @@ onMounted(() => {
       </p>
     </section>
 
-    <div v-if="loaded && !loading" class="footnote">数据来自基本信息、待办事项、库存跟进与订单表的汇总字段。</div>
+    <div v-if="loaded && !loading" class="footnote">数据来自订单表与日数据汇总字段。</div>
   </div>
 </template>
 
@@ -427,6 +426,19 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 12px;
+}
+
+/* 本周/上周/上月/本月销售额：与上方卡片同尺寸，间距放宽、单独成行 */
+.sales-cards {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px dashed #ebeef5;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 20px;
+}
+
+.sales-card {
+  background: #f7fbf9;
 }
 
 .overview-card {

@@ -21,6 +21,14 @@ import java.util.Map;
  * @param endDate         柱状图区间结束日（含）
  * @param totalOrders     区间内订单总量
  * @param points          每日明细，元素为 {date, orders, sales}
+ * @param thisWeekSales   本周（周一至今日）销售额（USD）
+ * @param lastWeekSales   上周（上周一至上周日）销售额（USD）
+ * @param lastMonthSales  上月（上月1日至月末）销售额（USD）
+ * @param thisMonthSales  本月（本月1日至今日）销售额（USD）
+ * @param thisWeekRange   本周区间文案（MM-dd ~ MM-dd）
+ * @param lastWeekRange   上周区间文案（MM-dd ~ MM-dd）
+ * @param lastMonthRange  上月区间文案（MM-dd ~ MM-dd）
+ * @param thisMonthRange  本月区间文案（MM-dd ~ MM-dd）
  */
 public record OrderOverview(@JsonProperty("yesterday") String yesterday,
                             @JsonProperty("yesterday_orders") long yesterdayOrders,
@@ -29,5 +37,13 @@ public record OrderOverview(@JsonProperty("yesterday") String yesterday,
                             @JsonProperty("start_date") String startDate,
                             @JsonProperty("end_date") String endDate,
                             @JsonProperty("total_orders") long totalOrders,
-                            List<Map<String, Object>> points) {
+                            List<Map<String, Object>> points,
+                            @JsonProperty("this_week_sales") BigDecimal thisWeekSales,
+                            @JsonProperty("last_week_sales") BigDecimal lastWeekSales,
+                            @JsonProperty("last_month_sales") BigDecimal lastMonthSales,
+                            @JsonProperty("this_month_sales") BigDecimal thisMonthSales,
+                            @JsonProperty("this_week_range") String thisWeekRange,
+                            @JsonProperty("last_week_range") String lastWeekRange,
+                            @JsonProperty("last_month_range") String lastMonthRange,
+                            @JsonProperty("this_month_range") String thisMonthRange) {
 }

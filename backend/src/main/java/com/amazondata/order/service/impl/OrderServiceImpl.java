@@ -203,13 +203,23 @@ public class OrderServiceImpl implements OrderService {
         LocalDate end = today;
         LocalDate start = today.minusDays(WINDOW_DAYS - 1L);
 
+        // 自然周（周一为一周起点）与自然月区间
+        LocalDate thisWeekStart = today.with(java.time.DayOfWeek.MONDAY);
+        LocalDate lastWeekStart = thisWeekStart.minusWeeks(1);
+        LocalDate lastWeekEnd = thisWeekStart.minusDays(1);
+        LocalDate thisMonthStart = today.withDayOfMonth(1);
+        LocalDate lastMonthStart = thisMonthStart.minusMonths(1);
+        LocalDate lastMonthEnd = thisMonthStart.minusDays(1);
+        // 查询区间需覆盖近30天柱状图与上月1日以来（含上周、本月）的全部日期
+        LocalDate queryStart = lastMonthStart.isBefore(start) ? lastMonthStart : start;
+
         Map<String, Integer> daily = new LinkedHashMap<>();
-        for (Map<String, Object> record : mapper.selectDailyTotals(start, end)) {
+        for (Map<String, Object> record : mapper.selectDailyTotals(queryStart, end)) {
             daily.put(dateText(record.get("order_day")), RowValues.intValue(record.get("quantity"), 0));
         }
         // 每日销售额（USD）= 订单量 × 基本信息表链接价格（按 asin_site 匹配）
         Map<String, java.math.BigDecimal> dailySales = new LinkedHashMap<>();
-        for (Map<String, Object> record : mapper.selectDailySales(start, end)) {
+        for (Map<String, Object> record : mapper.selectDailySales(queryStart, end)) {
             java.math.BigDecimal sales = RowValues.decimal(RowValues.text(record.get("sales")));
             dailySales.put(dateText(record.get("order_day")),
                     (sales == null ? java.math.BigDecimal.ZERO : sales)
@@ -235,7 +245,31 @@ public class OrderServiceImpl implements OrderService {
                 start.toString(),
                 end.toString(),
                 total,
-                points);
+                points,
+                sumSales(dailySales, thisWeekStart, today),
+                sumSales(dailySales, lastWeekStart, lastWeekEnd),
+                sumSales(dailySales, lastMonthStart, lastMonthEnd),
+                sumSales(dailySales, thisMonthStart, today),
+                rangeText(thisWeekStart, today),
+                rangeText(lastWeekStart, lastWeekEnd),
+                rangeText(lastMonthStart, lastMonthEnd),
+                rangeText(thisMonthStart, today));
+    }
+
+    /** 汇总 [from, to] 区间内每日销售额。 */
+    private static java.math.BigDecimal sumSales(Map<String, java.math.BigDecimal> dailySales,
+                                                 LocalDate from, LocalDate to) {
+        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            total = total.add(dailySales.getOrDefault(day.toString(), java.math.BigDecimal.ZERO));
+        }
+        return total.setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    private static final java.time.format.DateTimeFormatter RANGE_MD = java.time.format.DateTimeFormatter.ofPattern("MM-dd");
+
+    private static String rangeText(LocalDate from, LocalDate to) {
+        return from.format(RANGE_MD) + " ~ " + to.format(RANGE_MD);
     }
 
     @Override
