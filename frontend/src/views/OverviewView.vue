@@ -3,8 +3,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchOperations } from '@/api/basic'
-import { fetchOrderOverview } from '@/api/order'
-import type { OrderOverview } from '@/types/business'
+import { fetchOrderOverview, fetchOrderPareto } from '@/api/order'
+import type { OrderOverview, OrderPareto } from '@/types/business'
+import { getParetoCache, paretoCacheKey, setParetoCache } from '@/utils/paretoCache'
 
 interface Card {
   key: string
@@ -27,6 +28,82 @@ const loaded = ref(false)
 const errorMessage = ref('')
 
 const orderOverview = ref<OrderOverview | null>(null)
+
+// ----------------------------- 产品帕累托（异步加载 + 缓存） -----------------------------
+function formatMonth(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 当前选中的月份（YYYY-MM），默认上一个月 */
+const paretoDefaultNow = new Date()
+const paretoMonth = ref(formatMonth(new Date(paretoDefaultNow.getFullYear(), paretoDefaultNow.getMonth() - 1, 1)))
+const pareto = ref<OrderPareto | null>(null)
+const paretoLoading = ref(false)
+const paretoError = ref('')
+
+/** 月份下拉选项：从库内最新订单月与上月中的较新者往前推 12 个月（保证默认上月一定有选项） */
+const paretoMonthOptions = computed(() => {
+  const now = new Date()
+  const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  const latest = orderOverview.value?.latest_day
+  const latestDate = latest ? new Date(`${latest}T00:00:00`) : prevMonth
+  const base = latestDate.getTime() > prevMonth.getTime() ? latestDate : prevMonth
+  const options: { value: string; label: string }[] = []
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(base.getFullYear(), base.getMonth() - i, 1)
+    const value = formatMonth(d)
+    options.push({ value, label: `${d.getFullYear()}年${String(d.getMonth() + 1).padStart(2, '0')}月` })
+  }
+  return options
+})
+
+/** 月份 → 该月首尾日期 */
+function monthRange(month: string): [string, string] | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(month || '')
+  if (!match) return null
+  const year = Number(match[1])
+  const m = Number(match[2])
+  if (!year || !m || m < 1 || m > 12) return null
+  const start = `${month}-01`
+  const lastDay = new Date(year, m, 0).getDate()
+  return [start, `${month}-${String(lastDay).padStart(2, '0')}`]
+}
+
+/** 加载产品帕累托：命中客户端缓存直接展示，否则请求后端（后端同样有缓存）并写入缓存 */
+async function loadPareto(force = false) {
+  const month = paretoMonth.value
+  const range = monthRange(month)
+  if (!range) return
+  const [start, end] = range
+  const key = paretoCacheKey(start, end)
+  if (!force) {
+    const cached = getParetoCache(key)
+    if (cached) {
+      pareto.value = cached
+      paretoError.value = ''
+      paretoLoading.value = false
+      return
+    }
+  }
+  paretoLoading.value = true
+  paretoError.value = ''
+  try {
+    const result = await fetchOrderPareto({ start_date: start, end_date: end })
+    setParetoCache(key, result)
+    // 请求期间可能已切换月份，仅当仍为当前月份时更新展示
+    if (paretoMonth.value === month) {
+      pareto.value = result
+    }
+  } catch (error) {
+    paretoError.value = (error as Error).message
+  } finally {
+    paretoLoading.value = false
+  }
+}
+
+function handleParetoRangeChange() {
+  loadPareto(false)
+}
 
 const summary = reactive<Record<string, number>>({})
 
@@ -56,7 +133,7 @@ function salesRange(key: string): string {
   return ''
 }
 
-async function loadOverview() {
+async function loadOverview(forcePareto = false) {
   loading.value = true
   errorMessage.value = ''
   try {
@@ -76,6 +153,8 @@ async function loadOverview() {
       }),
     )
     loaded.value = true
+    // 产品帕累托异步加载（不阻塞概览主体展示），命中缓存则直接展示
+    void loadPareto(forcePareto)
   } catch (error) {
     errorMessage.value = (error as Error).message
     ElMessage.error(`数据概览加载失败：${(error as Error).message}`)
@@ -172,6 +251,89 @@ const orderChart = computed(() => {
   }
 })
 
+/** 产品帕累托：销售额柱状（左轴 USD）+ 累计占比折线（右轴 0~100%）。 */
+const paretoChart = computed(() => {
+  const data = pareto.value
+  if (!data || !data.items.length) return null
+  const items = data.items
+  const n = items.length
+  const slot = n > 60 ? 30 : 36
+  const padLeft = 58
+  const padRight = 58
+  const width = Math.max(860, padLeft + padRight + n * slot)
+  const height = 360
+  const padding = { top: 24, right: padRight, bottom: 92, left: padLeft }
+  const plotWidth = width - padding.left - padding.right
+  const plotHeight = height - padding.top - padding.bottom
+  const baseline = padding.top + plotHeight
+  const maxSales = Math.max(...items.map((item) => Number(item.sales) || 0), 1)
+  const step = niceStep(maxSales / 4)
+  const top = step * 4
+  const yLeft = (value: number) => padding.top + plotHeight - (value / top) * plotHeight
+  const yRight = (percent: number) =>
+    padding.top + plotHeight - (Math.min(Math.max(percent, 0), 100) / 100) * plotHeight
+
+  const labelEvery = Math.max(1, Math.ceil(n / 12))
+  const bars = items.map((item, index) => {
+    const sales = Number(item.sales) || 0
+    const cumulative = Number(item.cumulative) || 0
+    const barWidth = Math.min(slot * 0.62, 22)
+    const x = padding.left + slot * index + (slot - barWidth) / 2
+    const y = yLeft(sales)
+    const cx = padding.left + slot * index + slot / 2
+    return {
+      index,
+      product: item.product,
+      short: item.product.length > 10 ? `${item.product.slice(0, 9)}…` : item.product,
+      sales,
+      orders: item.orders,
+      share: Number(item.share) || 0,
+      cumulative,
+      x,
+      y,
+      width: barWidth,
+      height: Math.max(baseline - y, sales > 0 ? 1.5 : 0),
+      cx,
+      cy: yRight(cumulative),
+      labelY: baseline + 12,
+      showPercent: index === 0 || index === n - 1 || (index + 1) % labelEvery === 0,
+    }
+  })
+  const linePath = bars
+    .map((bar, index) => `${index === 0 ? 'M' : 'L'}${bar.cx.toFixed(1)},${bar.cy.toFixed(1)}`)
+    .join(' ')
+
+  const leftTicks = [0, 1, 2, 3, 4].map((k) => {
+    const value = step * k
+    return {
+      value,
+      y: yLeft(value),
+      label: value >= 1000 ? `$${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}k` : `$${value}`,
+    }
+  })
+  const rightTicks = [0, 20, 40, 60, 80, 100].map((value) => ({
+    value,
+    y: yRight(value),
+    label: `${value}%`,
+  }))
+
+  return {
+    width,
+    height,
+    padLeft,
+    padRight,
+    baseline,
+    plotWidth,
+    plotHeight,
+    leftTicks,
+    rightTicks,
+    bars,
+    linePath,
+    ref80Y: yRight(80),
+    maxSales,
+  }
+})
+
 /** 把最大值切成 1/2/5×10^n 的「好看」刻度。 */
 function niceStep(value: number) {
   if (!Number.isFinite(value) || value <= 0) return 1
@@ -206,7 +368,7 @@ onMounted(() => {
 
     <div class="overview-toolbar">
       <span class="caption">点击卡片可跳转到对应列表并带上筛选条件</span>
-      <el-button type="primary" plain size="small" @click="loadOverview">刷新数据概览</el-button>
+      <el-button type="primary" plain size="small" @click="loadOverview(true)">刷新数据概览</el-button>
     </div>
 
     <section v-for="section in sections" :key="section.key" class="section">
@@ -351,6 +513,147 @@ onMounted(() => {
       <p v-if="section.key === 'order' && orderOverview && orderOverview.latest_day !== orderOverview.yesterday" class="stale-hint">
         提示：库内最新订单日为 {{ orderOverview.latest_day ?? '无数据' }}，昨日（{{ orderOverview.yesterday }}）尚未导入订单。
       </p>
+    </section>
+
+    <section class="section pareto-section">
+      <div class="section-heading pareto-head">
+        <h2>产品帕累托</h2>
+      </div>
+      <div class="pareto-toolbar">
+        <el-select
+          v-model="paretoMonth"
+          size="small"
+          class="pareto-month"
+          placeholder="选择月份"
+          @change="handleParetoRangeChange"
+        >
+          <el-option
+            v-for="item in paretoMonthOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+        <span v-if="pareto" class="section-meta">
+          {{ pareto.start }} ~ {{ pareto.end }} · 合计销售额 {{ money(pareto.total_sales) }} · {{ pareto.total_orders }} 单 · {{ pareto.product_count }} 个产品
+        </span>
+        <span class="pareto-legend">
+          <span class="legend"><i class="legend-bar"></i>销售额（USD，左轴）</span>
+          <span class="legend"><i class="legend-line"></i>累计占比%（右轴）</span>
+        </span>
+      </div>
+
+      <el-alert
+        v-if="paretoError"
+        :title="`产品帕累托加载失败：${paretoError}`"
+        type="error"
+        show-icon
+        :closable="false"
+      />
+
+      <div v-loading="paretoLoading" class="pareto-body">
+        <div v-if="paretoChart" class="pareto-scroll">
+          <svg
+            :width="paretoChart.width"
+            :height="paretoChart.height"
+            :viewBox="`0 0 ${paretoChart.width} ${paretoChart.height}`"
+            role="img"
+            aria-label="产品帕累托图（销售额柱状 + 累计占比折线）"
+          >
+            <g v-for="tick in paretoChart.leftTicks" :key="`pl-${tick.value}`">
+              <line
+                :x1="paretoChart.padLeft"
+                :y1="tick.y"
+                :x2="paretoChart.width - paretoChart.padRight"
+                :y2="tick.y"
+                stroke="#eef2f3"
+              />
+              <text
+                :x="paretoChart.padLeft - 8"
+                :y="tick.y + 4"
+                text-anchor="end"
+                fill="#909399"
+                font-size="11"
+              >{{ tick.label }}</text>
+            </g>
+
+            <line
+              :x1="paretoChart.padLeft"
+              :y1="paretoChart.ref80Y"
+              :x2="paretoChart.width - paretoChart.padRight"
+              :y2="paretoChart.ref80Y"
+              stroke="#f0c78a"
+              stroke-width="1"
+              stroke-dasharray="4 3"
+            />
+
+            <g v-for="tick in paretoChart.rightTicks" :key="`pr-${tick.value}`">
+              <text
+                :x="paretoChart.width - paretoChart.padRight + 8"
+                :y="tick.y + 4"
+                text-anchor="start"
+                fill="#d98324"
+                font-size="11"
+              >{{ tick.label }}</text>
+            </g>
+
+            <g v-for="bar in paretoChart.bars" :key="`bar-${bar.index}`">
+              <rect
+                :x="bar.x"
+                :y="bar.y"
+                :width="bar.width"
+                :height="bar.height"
+                rx="2"
+                fill="#409eff"
+                opacity="0.85"
+              >
+                <title>{{ bar.product }}：销售额 {{ money(bar.sales) }} · {{ bar.orders }} 单 · 占比 {{ bar.share }}% · 累计 {{ bar.cumulative }}%</title>
+              </rect>
+              <text
+                :x="bar.cx"
+                :y="bar.labelY"
+                text-anchor="end"
+                fill="#909399"
+                font-size="10"
+                :transform="`rotate(-42 ${bar.cx} ${bar.labelY})`"
+              >{{ bar.short }}</text>
+            </g>
+
+            <path
+              :d="paretoChart.linePath"
+              fill="none"
+              stroke="#d98324"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+
+            <g v-for="bar in paretoChart.bars" :key="`pt-${bar.index}`">
+              <circle
+                :cx="bar.cx"
+                :cy="bar.cy"
+                r="2.4"
+                fill="#fff"
+                stroke="#d98324"
+                stroke-width="1.4"
+              >
+                <title>{{ bar.product }}：累计占比 {{ bar.cumulative }}%</title>
+              </circle>
+              <text
+                v-if="bar.showPercent"
+                :x="bar.cx"
+                :y="bar.cy - 8"
+                text-anchor="middle"
+                fill="#d98324"
+                font-size="10"
+              >{{ bar.cumulative.toFixed(1) }}%</text>
+            </g>
+          </svg>
+        </div>
+        <div v-else-if="!paretoLoading && !paretoError" class="pareto-empty">
+          所选日期范围内暂无销售额数据，请调整日期筛选或先在「订单列表」导入订单
+        </div>
+      </div>
     </section>
 
     <div v-if="loaded && !loading" class="footnote">数据来自订单表汇总字段。</div>
@@ -539,6 +842,45 @@ onMounted(() => {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.pareto-head {
+  margin-bottom: 4px;
+}
+
+.pareto-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.pareto-month {
+  width: 118px;
+}
+
+.pareto-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+}
+
+.pareto-body {
+  min-height: 200px;
+}
+
+.pareto-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.pareto-empty {
+  text-align: center;
+  font-size: 13px;
+  color: #909399;
+  padding: 40px 0;
 }
 
 .stale-hint {

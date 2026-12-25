@@ -8,6 +8,7 @@ import com.amazondata.order.dto.OrderHistory;
 import com.amazondata.order.dto.OrderImportResult;
 import com.amazondata.order.dto.OrderOverview;
 import com.amazondata.order.dto.OrderPage;
+import com.amazondata.order.dto.OrderPareto;
 import com.amazondata.order.service.OrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -58,6 +59,13 @@ public class OrderController {
     @GetMapping("/overview")
     public Result<OrderOverview> overview() {
         return Result.ok(service.overview());
+    }
+
+    @Operation(summary = "数据概览 · 产品帕累托：区间内各产品销售额降序 + 累计占比（带缓存，订单导入后失效）")
+    @GetMapping("/pareto")
+    public Result<OrderPareto> pareto(@RequestParam(name = "start_date", defaultValue = "") String startDate,
+                                      @RequestParam(name = "end_date", defaultValue = "") String endDate) {
+        return Result.ok(service.pareto(startDate, endDate));
     }
 
     @Operation(summary = "导入订单 .xlsx")

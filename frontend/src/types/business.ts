@@ -224,6 +224,26 @@ export interface OrderOverview {
   this_month_range: string
 }
 
+/** 数据概览 · 产品帕累托 */
+export interface OrderParetoItem {
+  product: string
+  sales: number
+  orders: number
+  /** 单项占比（%） */
+  share: number
+  /** 累计占比（%） */
+  cumulative: number
+}
+
+export interface OrderPareto {
+  start: string
+  end: string
+  total_sales: number
+  total_orders: number
+  product_count: number
+  items: OrderParetoItem[]
+}
+
 export interface OrderImportStats {
   input_rows: number
   inserted_rows: number

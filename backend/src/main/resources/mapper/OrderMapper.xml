@@ -124,6 +124,25 @@
         ORDER BY o.`order_day`
     </select>
 
+    <!-- 数据概览 · 产品帕累托：各产品销售额（订单量 × 基本信息表价格）降序，产品名取基本信息表 name -->
+    <select id="selectParetoSales" resultType="java.util.LinkedHashMap">
+        SELECT COALESCE(NULLIF(TRIM(p.`name`), ''), NULLIF(TRIM(o.`product_name`), ''), o.`asin`) AS `product`,
+               ROUND(SUM(o.`package_count` * COALESCE(p.`price`, 0)), 2) AS `sales`,
+               SUM(o.`package_count`) AS `orders`
+        FROM `amz_order_asin_day` o
+        LEFT JOIN (
+            SELECT `asin_site`, MAX(`price`) AS `price`, MAX(NULLIF(TRIM(`name`), '')) AS `name`
+            FROM `amazon_data`
+            WHERE `asin_site` IS NOT NULL AND `asin_site` &lt;&gt; ''
+              AND `price` IS NOT NULL
+            GROUP BY `asin_site`
+        ) p ON p.`asin_site` = o.`asin_site`
+        WHERE o.`order_day` BETWEEN #{start} AND #{end}
+        GROUP BY `product`
+        HAVING `sales` &gt; 0
+        ORDER BY `sales` DESC, `product`
+    </select>
+
     <select id="selectKnownAsinCountries" resultType="string">
         SELECT DISTINCT `asin_country` FROM `amazon_data` WHERE `asin_country` IS NOT NULL
     </select>

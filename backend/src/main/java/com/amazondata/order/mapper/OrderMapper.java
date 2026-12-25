@@ -61,6 +61,14 @@ public interface OrderMapper {
     List<Map<String, Object>> selectDailySales(@Param("start") LocalDate start,
                                                @Param("end") LocalDate end);
 
+    /**
+     * 数据概览 · 产品帕累托：区间内各产品销售额（订单量 × 基本信息表价格）降序。
+     * 产品名取基本信息表 amazon_data.name（订单按 asin_site 匹配），未匹配时按订单产品名兜底；
+     * 元素为 {product, sales, orders}，仅销售额 &gt; 0。
+     */
+    List<Map<String, Object>> selectParetoSales(@Param("start") LocalDate start,
+                                                @Param("end") LocalDate end);
+
     List<String> selectKnownAsinCountries();
 
     /** ASIN → 中文国家名（多行，同 ASIN 多国家时优先取启用中的），用于补齐订单 Excel 中未填国家的行。 */

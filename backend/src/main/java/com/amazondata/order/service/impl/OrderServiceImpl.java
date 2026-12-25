@@ -11,6 +11,7 @@ import com.amazondata.order.dto.OrderHistory;
 import com.amazondata.order.dto.OrderImportResult;
 import com.amazondata.order.dto.OrderOverview;
 import com.amazondata.order.dto.OrderPage;
+import com.amazondata.order.dto.OrderPareto;
 import com.amazondata.order.importer.OrderExcelParser;
 import com.amazondata.order.mapper.OrderMapper;
 import com.amazondata.order.service.OrderService;
@@ -30,11 +31,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class OrderServiceImpl implements OrderService {
 
     private static final int WINDOW_DAYS = 30;
+    /** 日期区间最长跨度（含首尾），防止一次聚合跨度过大 */
+    private static final int MAX_RANGE_DAYS = 366;
+    /** 产品帕累托缓存：key = "start|end"，订单导入（更新）后清空 */
+    private final Map<String, OrderPareto> paretoCache = new ConcurrentHashMap<>();
 
     private final OrderMapper mapper;
     private final OrderExcelParser parser;
@@ -273,6 +279,77 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    public OrderPareto pareto(String startDate, String endDate) {
+        LocalDate today = LocalDate.now();
+        LocalDate end = today;
+        LocalDate start = today.minusDays(WINDOW_DAYS - 1L);
+        try {
+            if (!trim(startDate).isEmpty()) start = LocalDate.parse(trim(startDate));
+            if (!trim(endDate).isEmpty()) end = LocalDate.parse(trim(endDate));
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw BizException.badRequest("日期范围无效：" + ex.getMessage());
+        }
+        if (start.isAfter(end)) {
+            throw BizException.badRequest("日期范围无效：开始日期不能晚于结束日期");
+        }
+        if (start.plusDays(MAX_RANGE_DAYS).isBefore(end)) {
+            throw BizException.badRequest("日期范围无效：最多查询 " + MAX_RANGE_DAYS + " 天");
+        }
+
+        String key = start + "|" + end;
+        OrderPareto cached = paretoCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+
+        List<Map<String, Object>> rows = mapper.selectParetoSales(start, end);
+        java.math.BigDecimal totalSales = java.math.BigDecimal.ZERO;
+        long totalOrders = 0;
+        for (Map<String, Object> row : rows) {
+            java.math.BigDecimal sales = RowValues.decimal(RowValues.text(row.get("sales")));
+            totalSales = totalSales.add(sales == null ? java.math.BigDecimal.ZERO : sales);
+            totalOrders += RowValues.intValue(row.get("orders"), 0);
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        java.math.BigDecimal running = java.math.BigDecimal.ZERO;
+        for (Map<String, Object> row : rows) {
+            java.math.BigDecimal sales = RowValues.decimal(RowValues.text(row.get("sales")));
+            if (sales == null) sales = java.math.BigDecimal.ZERO;
+            running = running.add(sales);
+            java.math.BigDecimal share = totalSales.compareTo(java.math.BigDecimal.ZERO) > 0
+                    ? sales.multiply(java.math.BigDecimal.valueOf(100))
+                    .divide(totalSales, 4, java.math.RoundingMode.HALF_UP)
+                    : java.math.BigDecimal.ZERO;
+            java.math.BigDecimal cumulative = totalSales.compareTo(java.math.BigDecimal.ZERO) > 0
+                    ? running.multiply(java.math.BigDecimal.valueOf(100))
+                    .divide(totalSales, 4, java.math.RoundingMode.HALF_UP)
+                    : java.math.BigDecimal.ZERO;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("product", RowValues.text(row.get("product")));
+            item.put("sales", sales.setScale(2, java.math.RoundingMode.HALF_UP));
+            item.put("orders", RowValues.intValue(row.get("orders"), 0));
+            item.put("share", share.setScale(2, java.math.RoundingMode.HALF_UP));
+            item.put("cumulative", cumulative.setScale(2, java.math.RoundingMode.HALF_UP));
+            items.add(item);
+        }
+
+        OrderPareto result = new OrderPareto(
+                start.toString(),
+                end.toString(),
+                totalSales.setScale(2, java.math.RoundingMode.HALF_UP),
+                totalOrders,
+                items.size(),
+                items);
+        // 首次计算后缓存；缓存条目过多时整体清空，避免任意区间组合无限增长
+        if (paretoCache.size() >= 32) {
+            paretoCache.clear();
+        }
+        paretoCache.put(key, result);
+        return result;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderImportResult importExcel(MultipartFile file) {
         if (file == null || file.isEmpty() || file.getOriginalFilename() == null
@@ -283,7 +360,10 @@ public class OrderServiceImpl implements OrderService {
             // 预占订单（订单状态为「下载」）不填国家，按 ASIN 反查产品主表补齐
             List<Map<String, Object>> records = parser.parse(workbook, asinCountryLookup());
             // 逐条入库：不做分组聚合，保留每条订单的原始状态与数量，查询时再按 ASIN+日期汇总
-            return new OrderImportResult(replaceOrders(records));
+            OrderImportResult result = new OrderImportResult(replaceOrders(records));
+            // 订单更新后清空产品帕累托缓存，下次请求重新计算再缓存
+            paretoCache.clear();
+            return result;
         } catch (IOException ex) {
             throw BizException.serverError("读取上传文件失败：" + ex.getMessage());
         }
