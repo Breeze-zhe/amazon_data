@@ -663,9 +663,10 @@ onMounted(loadAnalysis)
   color: #606266;
 }
 
+/* 六个分类按钮放一排（窄屏自动回退为 3 列 × 2 行） */
 .category-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -674,11 +675,18 @@ onMounted(loadAnalysis)
   border: 1px solid #e4e7ed;
   border-radius: 6px;
   background: #fff;
-  padding: 12px 14px;
+  padding: 10px 12px;
   cursor: pointer;
   transition: all 0.15s;
-  font-size: 14px;
+  font-size: 13px;
   color: #303133;
+  min-width: 0;
+}
+
+@media (max-width: 1400px) {
+  .category-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .category-card:hover {
