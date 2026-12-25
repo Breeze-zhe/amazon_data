@@ -107,6 +107,7 @@ async function handleIgnore(row: InventoryAnalysisRow, ignored: boolean) {
 
 function openForecast(row: InventoryAnalysisRow) {
   forecastRow.value = row
+  clearChartHover()
   forecast.value = null
   forecastError.value = ''
   forecastMonthly.value = undefined
@@ -120,6 +121,7 @@ async function loadForecast() {
   if (!row) return
   forecastLoading.value = true
   forecastError.value = ''
+  clearChartHover()
   try {
     const days = Number(forecastDays.value) > 0 ? Number(forecastDays.value) : 180
     forecastDays.value = days
@@ -163,6 +165,18 @@ function transitText(value: number | null | undefined): string {
   return value === null || value === undefined ? '—' : `${value}天`
 }
 
+function transitBreakdown(kind: 'sea' | 'air'): string {
+  const t = forecast.value?.transit_days
+  if (!t) return ''
+  const lead = kind === 'sea' ? t.sea_lead : t.air_lead
+  const first = kind === 'sea' ? t.sea_first : t.air_first
+  const express = kind === 'sea' ? t.sea_express : t.air_express
+  if (lead === null || lead === undefined || first === null || first === undefined) return ''
+  const label = kind === 'sea' ? '快海' : '空运'
+  const expressValue = express === null || express === undefined ? 0 : express
+  return `交期${lead}+${label}${first}+快递${expressValue}`
+}
+
 function batchStatusType(status: string): 'success' | 'warning' | 'info' | 'danger' {
   if (status === '在库') return 'success'
   if (status === '在途') return 'warning'
@@ -170,8 +184,8 @@ function batchStatusType(status: string): 'success' | 'warning' | 'info' | 'dang
   return 'info'
 }
 
-const LAYER_COLORS = ['#2f6fed', '#5b8ff9', '#7cb5ff', '#a3d1ff', '#f6bd16', '#e8684a', '#6dc8ec', '#9270ca', '#ff9d4d', '#269a99']
-const CHART = { w: 960, h: 320, padL: 56, padR: 20, padT: 22, padB: 38 }
+const LAYER_COLORS = ['#2563eb', '#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#f97316', '#14b8a6', '#a855f7', '#ef4444']
+const CHART = { w: 960, h: 340, padL: 56, padR: 20, padT: 26, padB: 40 }
 
 function niceCeil(value: number): number {
   if (value <= 0) return 10
@@ -180,6 +194,71 @@ function niceCeil(value: number): number {
   const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10
   const raw = nice * mag
   return raw <= 50 ? Math.ceil(raw / 5) * 5 : raw
+}
+
+const hoverIndex = ref<number | null>(null)
+const hoverLayer = ref<number | null>(null)
+const pinnedLayer = ref<number | null>(null)
+const activeLayer = computed(() => pinnedLayer.value ?? hoverLayer.value)
+
+function clearChartHover() {
+  hoverIndex.value = null
+  hoverLayer.value = null
+  pinnedLayer.value = null
+}
+
+function onLegendEnter(index: number) {
+  pinnedLayer.value = index
+}
+
+function onLegendLeave() {
+  pinnedLayer.value = null
+}
+
+function onChartMove(event: MouseEvent) {
+  const c = forecastChart.value
+  const data = forecast.value
+  if (!c || !data) return
+  const el = event.currentTarget as SVGSVGElement
+  const rect = el.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  const scale = Math.min(rect.width / c.w, rect.height / c.h) || 1
+  const offX = (rect.width - c.w * scale) / 2
+  const offY = (rect.height - c.h * scale) / 2
+  const x = (event.clientX - rect.left - offX) / scale
+  const y = (event.clientY - rect.top - offY) / scale
+  if (x < c.padL || x > c.w - c.padR || y < c.padT || y > c.baseY) {
+    hoverIndex.value = null
+    hoverLayer.value = null
+    return
+  }
+  const i = Math.max(0, Math.min(c.n - 1, Math.round((x - c.padL) / (c.plotW / c.maxDays))))
+  hoverIndex.value = i
+  if (pinnedLayer.value !== null) return
+  const point = data.series[i]
+  const value = c.yMax * (1 - (y - c.padT) / c.plotH)
+  let cum = 0
+  let layer: number | null = null
+  for (let j = 0; j < point.remaining.length; j++) {
+    const next = cum + (point.remaining[j] ?? 0)
+    if (next > cum && value <= next && value >= cum) {
+      layer = j
+      break
+    }
+    cum = next
+  }
+  hoverLayer.value = layer
+}
+
+function onChartLeave() {
+  hoverIndex.value = null
+  hoverLayer.value = null
+}
+
+function layerOpacity(index: number): number {
+  const active = activeLayer.value
+  if (active === null) return 0.92
+  return active === index ? 1 : 0.14
 }
 
 const forecastChart = computed(() => {
@@ -209,6 +288,7 @@ const forecastChart = computed(() => {
       bottom.unshift(`${xFor(i).toFixed(1)},${yFor(cumBottom).toFixed(1)}`)
     }
     layers.push({
+      index: j,
       name: data.batches[j].name,
       color: LAYER_COLORS[j % LAYER_COLORS.length],
       points: [...top, ...bottom].join(' '),
@@ -218,8 +298,19 @@ const forecastChart = computed(() => {
   const totalLine = series.map((p, i) => `${xFor(i).toFixed(1)},${yFor(p.total).toFixed(1)}`).join(' ')
 
   let stockoutX: number | null = null
+  let stockoutEndX: number | null = null
   const stockoutIdx = series.findIndex((p) => p.total <= 0)
-  if (stockoutIdx > 0) stockoutX = xFor(stockoutIdx)
+  if (stockoutIdx >= 0) {
+    stockoutX = xFor(stockoutIdx)
+    let endIdx = n - 1
+    for (let i = stockoutIdx + 1; i < n; i++) {
+      if (series[i].total > 0) {
+        endIdx = i
+        break
+      }
+    }
+    stockoutEndX = xFor(endIdx)
+  }
 
   const dateIndex = (date: string) => series.findIndex((p) => p.date >= date)
   const ageLines: { x: number; label: string; date: string }[] = []
@@ -245,7 +336,7 @@ const forecastChart = computed(() => {
     .map((i) => ({ x: xFor(i), y: yFor(series[i].total), text: `合计${series[i].total}` }))
 
   const yTicks: { y: number; label: string }[] = []
-  const stepCount = 4
+  const stepCount = 5
   for (let k = 0; k <= stepCount; k++) {
     const v = Math.round((yMax * k) / stepCount)
     yTicks.push({ y: yFor(v), label: String(v) })
@@ -265,14 +356,58 @@ const forecastChart = computed(() => {
     padR: CHART.padR,
     padT: CHART.padT,
     padB: CHART.padB,
+    plotW,
+    plotH,
+    maxDays,
+    n,
+    yMax,
+    xFor,
+    yFor,
     baseY,
     layers,
     totalLine,
     stockoutX,
+    stockoutEndX,
     ageLines,
     dots,
     yTicks,
     xTicks,
+  }
+})
+
+const hoverInfo = computed(() => {
+  const c = forecastChart.value
+  const data = forecast.value
+  const i = hoverIndex.value
+  if (!c || !data || i === null || i < 0 || i >= c.n) return null
+  const point = data.series[i]
+  let cum = 0
+  const rows = data.batches.map((b, j) => {
+    const remain = point.remaining[j] ?? 0
+    const bottom = cum
+    cum += remain
+    return {
+      index: j,
+      name: b.name,
+      color: LAYER_COLORS[j % LAYER_COLORS.length],
+      remain,
+      bottom,
+      top: cum,
+      active: activeLayer.value === j,
+    }
+  })
+  const x = c.xFor(i)
+  const y = c.yFor(point.total)
+  const style: Record<string, string> = x > c.w * 0.62
+    ? { right: `${(100 - (x / c.w) * 100).toFixed(2)}%`, marginRight: '12px', top: '42px' }
+    : { left: `${((x / c.w) * 100).toFixed(2)}%`, marginLeft: '12px', top: '42px' }
+  return {
+    date: point.date,
+    total: point.total,
+    rows,
+    x,
+    y,
+    style,
   }
 })
 
@@ -495,10 +630,17 @@ onMounted(loadAnalysis)
               </span>
             </div>
             <div class="fc-metric">
-              <span class="fc-metric-label">在途时长</span>
-              <span class="fc-metric-value small">
-                海运{{ transitText(forecast.transit_days.sea) }}／空运{{ transitText(forecast.transit_days.air) }}
-              </span>
+              <span class="fc-metric-label">在途时长（海运／空运）</span>
+              <div class="fc-transit-row">
+                <i class="fc-transit-dot sea"></i>
+                <b>海运 {{ transitText(forecast.transit_days.sea) }}</b>
+                <em v-if="transitBreakdown('sea')">{{ transitBreakdown('sea') }}</em>
+              </div>
+              <div class="fc-transit-row">
+                <i class="fc-transit-dot air"></i>
+                <b>空运 {{ transitText(forecast.transit_days.air) }}</b>
+                <em v-if="transitBreakdown('air')">{{ transitBreakdown('air') }}</em>
+              </div>
             </div>
           </div>
 
@@ -527,20 +669,58 @@ onMounted(loadAnalysis)
 
           <div v-if="forecastChart" class="fc-chart-wrap">
             <div class="fc-chart-title">库存(件)</div>
-            <svg :viewBox="`0 0 ${forecastChart.w} ${forecastChart.h}`" class="fc-chart" preserveAspectRatio="xMidYMid meet">
+            <svg
+              :viewBox="`0 0 ${forecastChart.w} ${forecastChart.h}`"
+              class="fc-chart"
+              preserveAspectRatio="xMidYMid meet"
+              @mousemove="onChartMove"
+              @mouseleave="onChartLeave"
+            >
               <g v-for="tick in forecastChart.yTicks" :key="`y${tick.label}`">
                 <line :x1="forecastChart.padL" :x2="forecastChart.w - forecastChart.padR" :y1="tick.y" :y2="tick.y" class="grid-line" />
                 <text :x="forecastChart.padL - 8" :y="tick.y + 4" class="axis-text" text-anchor="end">{{ tick.label }}</text>
               </g>
               <line :x1="forecastChart.padL" :x2="forecastChart.w - forecastChart.padR" :y1="forecastChart.baseY" :y2="forecastChart.baseY" class="axis-line" />
 
-              <polygon v-for="layer in forecastChart.layers" :key="layer.name" :points="layer.points" :fill="layer.color" fill-opacity="0.7" stroke="#fff" stroke-width="0.6" />
+              <rect
+                v-if="forecastChart.stockoutX !== null"
+                :x="forecastChart.stockoutX"
+                :y="forecastChart.padT"
+                :width="Math.max(2, (forecastChart.stockoutEndX ?? forecastChart.w - forecastChart.padR) - forecastChart.stockoutX)"
+                :height="Math.max(0, forecastChart.baseY - forecastChart.padT)"
+                class="stockout-band"
+              />
+
+              <defs>
+                <linearGradient
+                  v-for="layer in forecastChart.layers"
+                  :id="`fc-grad-${layer.index}`"
+                  :key="`grad${layer.index}`"
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="0%" :stop-color="layer.color" stop-opacity="1" />
+                  <stop offset="100%" :stop-color="layer.color" stop-opacity="0.72" />
+                </linearGradient>
+              </defs>
+
+              <polygon
+                v-for="layer in forecastChart.layers"
+                :key="layer.name"
+                :points="layer.points"
+                :fill="`url(#fc-grad-${layer.index})`"
+                :opacity="layerOpacity(layer.index)"
+                shape-rendering="geometricPrecision"
+                class="layer-poly"
+              />
 
               <polyline :points="forecastChart.totalLine" class="total-line" />
 
               <template v-if="forecastChart.stockoutX !== null">
                 <line :x1="forecastChart.stockoutX" :x2="forecastChart.stockoutX" :y1="forecastChart.padT" :y2="forecastChart.baseY" class="stockout-line" />
-                <text :x="forecastChart.stockoutX + 4" :y="forecastChart.baseY - 6" class="stockout-text">断货</text>
+                <text :x="forecastChart.stockoutX + 4" :y="forecastChart.baseY - 8" class="stockout-text">断货</text>
               </template>
 
               <g v-for="(line, i) in forecastChart.ageLines" :key="`age${i}`">
@@ -549,17 +729,45 @@ onMounted(loadAnalysis)
               </g>
 
               <g v-for="(dot, i) in forecastChart.dots" :key="`dot${i}`">
-                <circle :cx="dot.x" :cy="dot.y" r="3" class="dot" />
-                <text :x="dot.x" :y="Math.max(forecastChart.padT + 8, dot.y - 7)" class="dot-text" text-anchor="middle">{{ dot.text }}</text>
+                <circle :cx="dot.x" :cy="dot.y" r="4" class="dot" />
+                <text :x="dot.x" :y="Math.max(forecastChart.padT + 8, dot.y - 8)" class="dot-text" text-anchor="middle">{{ dot.text }}</text>
               </g>
+
+              <template v-if="hoverInfo">
+                <line :x1="hoverInfo.x" :x2="hoverInfo.x" :y1="forecastChart.padT" :y2="forecastChart.baseY" class="hover-line" />
+                <circle :cx="hoverInfo.x" :cy="hoverInfo.y" r="5" class="hover-dot" />
+              </template>
 
               <g v-for="tick in forecastChart.xTicks" :key="`x${tick.label}`">
                 <text :x="tick.x" :y="forecastChart.h - 12" class="axis-text" text-anchor="middle">{{ tick.label }}</text>
               </g>
             </svg>
 
+            <div v-if="hoverInfo" class="fc-tooltip" :style="hoverInfo.style">
+              <div class="fc-tooltip-head">{{ hoverInfo.date }} · 合计 <b>{{ hoverInfo.total }}</b> 件</div>
+              <div
+                v-for="row in hoverInfo.rows"
+                :key="`tip${row.index}`"
+                class="fc-tooltip-row"
+                :class="{ active: row.active, dim: activeLayer !== null && !row.active }"
+                @mouseenter="onLegendEnter(row.index)"
+                @mouseleave="onLegendLeave"
+              >
+                <i :style="{ background: row.color }"></i>
+                <span class="fc-tooltip-name">{{ row.name }}</span>
+                <b>{{ row.remain }}件</b>
+              </div>
+            </div>
+
             <div class="fc-legend">
-              <span v-for="layer in forecastChart.layers" :key="`lg${layer.name}`" class="legend-item">
+              <span
+                v-for="layer in forecastChart.layers"
+                :key="`lg${layer.name}`"
+                class="legend-item"
+                :class="{ active: activeLayer === layer.index, dim: activeLayer !== null && activeLayer !== layer.index }"
+                @mouseenter="onLegendEnter(layer.index)"
+                @mouseleave="onLegendLeave"
+              >
                 <i :style="{ background: layer.color }"></i>{{ layer.name }}
               </span>
               <span class="legend-item"><i class="total-swatch"></i>合计</span>
@@ -856,6 +1064,45 @@ onMounted(loadAnalysis)
   margin-left: 3px;
 }
 
+.fc-transit-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  color: #1f2733;
+  line-height: 1.5;
+  flex-wrap: wrap;
+}
+
+.fc-transit-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  align-self: center;
+}
+
+.fc-transit-dot.sea {
+  background: #2563eb;
+}
+
+.fc-transit-dot.air {
+  background: #f59e0b;
+}
+
+.fc-transit-row b {
+  font-weight: 700;
+  font-size: 14px;
+  color: #1f2733;
+}
+
+.fc-transit-row em {
+  font-style: normal;
+  font-size: 11px;
+  color: #909399;
+}
+
 .danger-text {
   color: #f56c6c;
 }
@@ -922,91 +1169,217 @@ onMounted(loadAnalysis)
 
 .fc-chart {
   width: 100%;
-  height: 320px;
+  aspect-ratio: 960 / 340;
+  height: auto;
   display: block;
+  cursor: crosshair;
 }
 
 .grid-line {
-  stroke: #f0f2f5;
+  stroke: #eef1f6;
   stroke-width: 1;
 }
 
 .axis-line {
-  stroke: #dcdfe6;
+  stroke: #c0c4cc;
   stroke-width: 1;
 }
 
 .axis-text {
   font-size: 11px;
-  fill: #909399;
+  fill: #606266;
+}
+
+.layer-poly {
+  stroke: none;
+  stroke-linejoin: round;
 }
 
 .total-line {
   fill: none;
-  stroke: #1f2733;
-  stroke-width: 1.6;
+  stroke: #111827;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  shape-rendering: geometricPrecision;
+  pointer-events: none;
+}
+
+.stockout-band {
+  fill: #fde4e4;
+  opacity: 0.75;
+  pointer-events: none;
 }
 
 .stockout-line {
-  stroke: #f56c6c;
-  stroke-width: 1.4;
-  stroke-dasharray: 5 4;
+  stroke: #f5222d;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
 }
 
 .stockout-text {
-  font-size: 11px;
-  fill: #f56c6c;
-  font-weight: 600;
+  font-size: 13px;
+  fill: #e11d48;
+  font-weight: 700;
+  pointer-events: none;
 }
 
 .age-line {
-  stroke: #e6a23c;
-  stroke-width: 1.2;
-  stroke-dasharray: 4 3;
+  stroke: #f59e0b;
+  stroke-width: 1.6;
+  stroke-dasharray: 5 3;
+  pointer-events: none;
 }
 
 .age-text {
-  font-size: 10px;
-  fill: #e6a23c;
+  font-size: 11px;
+  fill: #d97706;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .dot {
   fill: #1f2733;
+  stroke: #ffffff;
+  stroke-width: 1.6;
+  pointer-events: none;
 }
 
 .dot-text {
   font-size: 10px;
-  fill: #606266;
+  fill: #303133;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.hover-line {
+  stroke: #2563eb;
+  stroke-width: 1.2;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.hover-dot {
+  fill: #2563eb;
+  stroke: #ffffff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.fc-tooltip {
+  position: absolute;
+  z-index: 5;
+  min-width: 196px;
+  max-width: 280px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #303133;
+  pointer-events: auto;
+}
+
+.fc-tooltip-head {
+  font-weight: 600;
+  color: #1f2733;
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid #eef1f6;
+}
+
+.fc-tooltip-head b {
+  color: #2563eb;
+}
+
+.fc-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  line-height: 1.6;
+  cursor: default;
+}
+
+.fc-tooltip-row i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.fc-tooltip-name {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fc-tooltip-row b {
+  font-weight: 600;
+  color: #1f2733;
+}
+
+.fc-tooltip-row.active {
+  background: #eef4ff;
+}
+
+.fc-tooltip-row.active .fc-tooltip-name {
+  font-weight: 700;
+  color: #1f2733;
+}
+
+.fc-tooltip-row.dim {
+  opacity: 0.35;
 }
 
 .fc-legend {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px 14px;
   flex-wrap: wrap;
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 12px;
-  color: #606266;
+  color: #303133;
 }
 
 .legend-item {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: default;
+  transition: opacity 0.15s ease, background 0.15s ease;
 }
 
 .legend-item i {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
   display: inline-block;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06) inset;
+}
+
+.legend-item.active {
+  background: #eef4ff;
+  color: #1f2733;
+  font-weight: 700;
+}
+
+.legend-item.dim {
+  opacity: 0.35;
 }
 
 .total-swatch {
-  background: #1f2733;
+  background: #111827;
   height: 2px !important;
   border-radius: 0 !important;
-  width: 14px !important;
+  width: 16px !important;
+  box-shadow: none !important;
 }
 
 .batch-table {

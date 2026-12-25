@@ -657,6 +657,12 @@ export interface InventoryForecast {
   transit_days: {
     sea: number | null | undefined
     air: number | null | undefined
+    sea_lead?: number | null
+    sea_first?: number | null
+    sea_express?: number | null
+    air_lead?: number | null
+    air_first?: number | null
+    air_express?: number | null
   }
   alerts: InventoryForecastAlert[]
   batches: InventoryForecastBatch[]

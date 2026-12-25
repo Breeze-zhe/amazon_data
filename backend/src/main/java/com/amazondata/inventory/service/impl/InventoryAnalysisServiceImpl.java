@@ -398,8 +398,19 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
             }
         }
 
-        Integer seaDays = stockSeaDays != null ? stockSeaDays : averageInt(seaDaysList);
-        Integer airDays = stockAirDays != null ? stockAirDays : averageInt(airDaysList);
+        // 在途时长：海运/空运分别 = 交期均值 + 对应头程到货天数 + 快递到货天数（优先取备货表最新一周时效）
+        Integer seaDays = transitDaysOf(leadRow, "fast_sea_arrival_days");
+        if (seaDays == null) {
+            seaDays = averageInt(seaDaysList);
+        }
+        Integer airDays = transitDaysOf(leadRow, "air_arrival_days");
+        if (airDays == null) {
+            airDays = averageInt(airDaysList);
+        }
+        Integer leadAvg = leadRow == null ? null : intOrNull(decimal(leadRow.get("avg_lead_time")));
+        Integer stockSeaFirst = leadRow == null ? null : intOrNull(decimal(leadRow.get("fast_sea_arrival_days")));
+        Integer stockAirFirst = leadRow == null ? null : intOrNull(decimal(leadRow.get("air_arrival_days")));
+        Integer stockExpress = leadRow == null ? null : intOrNull(decimal(leadRow.get("express_arrival_days")));
 
         List<Batch> batches = new ArrayList<>();
         // 在库批次：以库存列表的在库数量为准；能对上发运单已到货批次时按到货日拆分
@@ -615,6 +626,12 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
         Map<String, Object> transitDays = new LinkedHashMap<>();
         transitDays.put("sea", seaDays);
         transitDays.put("air", airDays);
+        transitDays.put("sea_lead", leadAvg);
+        transitDays.put("sea_first", stockSeaFirst);
+        transitDays.put("sea_express", stockExpress);
+        transitDays.put("air_lead", leadAvg);
+        transitDays.put("air_first", stockAirFirst);
+        transitDays.put("air_express", stockExpress);
 
         return new InventoryForecast(summary, transitDays, alerts, batchRows, series);
     }
@@ -638,6 +655,23 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
         DayOfWeek dow = today.getDayOfWeek();
         int delta = (ORDER_WEEKDAY - dow.getValue() + 7) % 7;
         return today.plusDays(delta);
+    }
+
+    /** 指定头程方式的在途天数 = 交期均值 + 对应头程到货天数 + 快递到货天数；缺少交期均值或头程天数返回 null。 */
+    private Integer transitDaysOf(Map<String, Object> row, String transportField) {
+        if (row == null) {
+            return null;
+        }
+        BigDecimal avg = decimal(row.get("avg_lead_time"));
+        BigDecimal transport = decimal(row.get(transportField));
+        if (avg == null || transport == null) {
+            return null;
+        }
+        BigDecimal express = decimal(row.get("express_arrival_days"));
+        if (express == null) {
+            express = BigDecimal.ZERO;
+        }
+        return avg.add(transport).add(express).setScale(0, RoundingMode.HALF_UP).intValue();
     }
 
     /** 在途天数 = 交期均值 + 对应头程到货天数 + 快递到货天数；缺少交期均值返回 null。 */
