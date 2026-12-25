@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { InventoryAnalysis, InventoryPage } from '@/types/business'
+import type { InventoryAnalysis, InventoryForecast, InventoryPage } from '@/types/business'
 
 export interface InventoryQuery {
   page: number
@@ -44,3 +44,12 @@ export const setInventoryIgnore = (sellerSkuSite: string, ignored: boolean) =>
     method: 'post',
     data: { seller_sku_site: sellerSkuSite, ignored },
   })
+
+export interface InventoryForecastQuery {
+  seller_sku_site: string
+  monthly_sales?: number
+  days?: number
+}
+
+export const fetchInventoryForecast = (params: InventoryForecastQuery) =>
+  request<InventoryForecast>({ url: '/api/inventory-data/analysis/forecast', method: 'get', params })

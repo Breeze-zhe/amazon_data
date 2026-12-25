@@ -3,6 +3,7 @@ package com.amazondata.inventory.mapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import java.math.BigDecimal;
 import java.sql.Date;
 import java.util.List;
 import java.util.Map;
@@ -70,4 +71,18 @@ public interface InventoryDataMapper {
 
     /** 取消忽略一个 SKU。 */
     int deleteIgnore(@Param("sellerSkuSite") String sellerSkuSite);
+
+    /** 按 seller_sku_site 取最近一次导入的库存行（含产品名称、数据权限过滤）。 */
+    Map<String, Object> selectInventoryRowByKey(@Param("sellerSkuSite") String sellerSkuSite,
+                                                @Param("scope") String scope);
+
+    /** 某 SKU 的发运单批次（按到货日/运输方式聚合前明细）。 */
+    List<Map<String, Object>> selectShipmentsBySku(@Param("sellerSku") String sellerSku,
+                                                   @Param("site") String site);
+
+    /** 某 ASIN + 账号近 N 天订单销量（sku_count 合计）。 */
+    BigDecimal selectSalesByAsinAccount(@Param("asin") String asin,
+                                        @Param("account") String account,
+                                        @Param("start") String start,
+                                        @Param("end") String end);
 }

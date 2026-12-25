@@ -4,6 +4,7 @@ import com.amazondata.auth.Permissions;
 import com.amazondata.auth.RequirePermission;
 import com.amazondata.common.Result;
 import com.amazondata.inventory.dto.InventoryAnalysis;
+import com.amazondata.inventory.dto.InventoryForecast;
 import com.amazondata.inventory.dto.InventoryIgnoreRequest;
 import com.amazondata.inventory.dto.InventoryImportResult;
 import com.amazondata.inventory.dto.InventoryPage;
@@ -39,6 +40,14 @@ public class InventoryDataController {
                                               @RequestParam(defaultValue = "") String search,
                                               @RequestParam(defaultValue = "false") boolean ignored) {
         return Result.ok(analysisService.analysis(category, search, ignored));
+    }
+
+    @Operation(summary = "库存预测（点击查看预测）")
+    @GetMapping("/analysis/forecast")
+    public Result<InventoryForecast> forecast(@RequestParam(name = "seller_sku_site") String sellerSkuSite,
+                                              @RequestParam(name = "monthly_sales", required = false) Integer monthlySales,
+                                              @RequestParam(name = "days", required = false) Integer days) {
+        return Result.ok(analysisService.forecast(sellerSkuSite, monthlySales, days));
     }
 
     @Operation(summary = "忽略 / 取消忽略 SKU")

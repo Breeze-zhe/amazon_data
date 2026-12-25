@@ -210,4 +210,62 @@
         DELETE FROM `amz_inventory_ignore` WHERE `seller_sku_site` = #{sellerSkuSite}
     </delete>
 
+    <!-- 库存预测：单个 SKU 的最近一次库存行 -->
+    <select id="selectInventoryRowByKey" resultType="java.util.LinkedHashMap">
+        SELECT
+            d.`seller_sku_site`        AS sellerSkuSite,
+            d.`site_code`              AS siteCode,
+            d.`site`                   AS site,
+            d.`seller_sku`             AS sellerSku,
+            d.`sku`                    AS sku,
+            d.`asin`                   AS asin,
+            d.`in_stock`               AS inStock,
+            d.`in_transit`             AS inTransit,
+            d.`total_inventory`        AS totalInventory,
+            d.`sales_30d`              AS sales30d,
+            COALESCE(a.`name`, '')     AS productName
+        FROM `amz_inventory_data` d
+        LEFT JOIN (
+            SELECT `seller_sku_site`, MAX(`name`) AS `name`
+            FROM `amazon_data`
+            WHERE `seller_sku_site` IS NOT NULL AND `seller_sku_site` &lt;&gt; ''
+            GROUP BY `seller_sku_site`
+        ) a ON a.`seller_sku_site` = d.`seller_sku_site`
+        WHERE d.`import_date` = (SELECT MAX(`import_date`) FROM `amz_inventory_data`)
+          AND d.`seller_sku_site` = #{sellerSkuSite}
+        <if test="scope != null and scope != ''">
+            AND EXISTS (
+                SELECT 1 FROM `amazon_data` sc
+                WHERE sc.`seller_sku_site` = d.`seller_sku_site`
+                  AND (sc.`operation` IS NULL OR TRIM(sc.`operation`) = '' OR TRIM(sc.`operation`) = #{scope})
+            )
+        </if>
+        LIMIT 1
+    </select>
+
+    <select id="selectShipmentsBySku" resultType="java.util.LinkedHashMap">
+        SELECT
+            `quantity`,
+            `shipment_date`,
+            `arrival_date`,
+            `logistics_type`,
+            `platform_order_status`,
+            `shipment_status`,
+            `in_transit_days`,
+            DATEDIFF(`arrival_date`, `shipment_date`) AS calc_days
+        FROM `amz_shipment_order`
+        WHERE `seller_sku` = #{sellerSku}
+          AND `site` = #{site}
+          AND `quantity` IS NOT NULL AND `quantity` &gt; 0
+          AND `arrival_date` IS NOT NULL
+    </select>
+
+    <select id="selectSalesByAsinAccount" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(`sku_count`), 0)
+        FROM `amz_order_asin_day`
+        WHERE `asin` = #{asin}
+          AND `account` = #{account}
+          AND `order_day` BETWEEN #{start} AND #{end}
+    </select>
+
 </mapper>

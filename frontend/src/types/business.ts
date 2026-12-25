@@ -503,3 +503,60 @@ export interface InventoryAnalysis {
   next_wednesday: string
   category: string
 }
+
+/** 库存预测（查看预测弹窗） */
+export interface InventoryForecastSummary {
+  sellerSkuSite: string
+  productName: string
+  sellerSku: string
+  asin: string
+  siteCode: string
+  site: string
+  inStock: number
+  inTransitTotal: number
+  sales30d: number
+  monthlySalesUsed: number
+  monthlySalesManual: boolean
+  dailySales: number
+  forecastDays: number
+  stockoutDate: string
+  shortageDays: number
+  stockoutCountdown: number | null
+}
+
+export interface InventoryForecastBatch {
+  name: string
+  quantity: number
+  shipDate: string
+  transportMode: string
+  transitDays: number | null
+  arrivalDate: string
+  depleteDate: string
+  daysAfterArrival: number | null
+  status: string
+  source: string
+  age90Date: string
+  remainingAtAge90: number | null
+}
+
+export interface InventoryForecastPoint {
+  date: string
+  total: number
+  remaining: number[]
+}
+
+export interface InventoryForecastAlert {
+  level: 'danger' | 'warning' | 'info' | 'success'
+  text: string
+}
+
+export interface InventoryForecast {
+  summary: InventoryForecastSummary
+  transit_days: {
+    sea: number | null | undefined
+    air: number | null | undefined
+  }
+  alerts: InventoryForecastAlert[]
+  batches: InventoryForecastBatch[]
+  series: InventoryForecastPoint[]
+}

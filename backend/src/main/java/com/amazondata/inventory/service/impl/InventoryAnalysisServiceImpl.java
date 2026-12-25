@@ -5,6 +5,7 @@ import com.amazondata.auth.LoginUser;
 import com.amazondata.common.BizException;
 import com.amazondata.common.RowValues;
 import com.amazondata.inventory.dto.InventoryAnalysis;
+import com.amazondata.inventory.dto.InventoryForecast;
 import com.amazondata.inventory.mapper.InventoryDataMapper;
 import com.amazondata.inventory.service.InventoryAnalysisService;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * 库存分析（断货预测）。
@@ -47,7 +49,7 @@ import java.util.Set;
 @Service
 public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
 
-    private static final DateTimeFormatter MD = DateTimeFormatter.ofPattern("MM-dd");
+    private static final DateTimeFormatter MD = DateTimeFormatter.ofPattern("MM/dd");
     private static final int ORDER_WEEKDAY = 3; // 周三
     private static final int SHIP_DAYS = 8;     // 下单后 8 天发出
     private static final int SAFETY_DAYS = 90;  // 库龄 90 天安全垫
@@ -307,6 +309,317 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
     }
 
     @Override
+    public InventoryForecast forecast(String sellerSkuSite, Integer monthlySales, Integer days) {
+        if (sellerSkuSite == null || sellerSkuSite.isBlank()) {
+            throw BizException.badRequest("seller_sku_site 不能为空");
+        }
+        String key = sellerSkuSite.trim();
+        String scope = CurrentUser.operationScope();
+        LocalDate today = LocalDate.now();
+        int forecastDays = days == null ? 180 : Math.min(Math.max(days, 7), 730);
+
+        Map<String, Object> inv = mapper.selectInventoryRowByKey(key, scope);
+        if (inv == null) {
+            throw BizException.badRequest("未找到该 SKU 的库存数据：" + key);
+        }
+        String sellerSku = RowValues.text(inv.get("sellerSku"));
+        String asin = RowValues.text(inv.get("asin"));
+        String siteCode = RowValues.text(inv.get("siteCode"));
+        int inStock = (int) longValue(inv.get("inStock"));
+        int inTransit = (int) longValue(inv.get("inTransit"));
+
+        // 近 30 天订单销量
+        String start = today.minusDays(SALES_WINDOW_DAYS - 1).toString();
+        BigDecimal sales30 = mapper.selectSalesByAsinAccount(asin, siteCode, start, today.toString());
+        int sales30d = sales30 == null ? 0 : sales30.setScale(0, RoundingMode.HALF_UP).intValue();
+
+        boolean manual = monthlySales != null && monthlySales > 0;
+        int monthlyUsed = manual ? monthlySales : sales30d;
+        if (monthlyUsed < 0) {
+            monthlyUsed = 0;
+        }
+
+        // 备货表时效：在途天数与海运/空运到货天数
+        Map<String, Object> leadRow = null;
+        for (Map<String, Object> row : mapper.selectLatestLeadTimes()) {
+            if (key(RowValues.text(row.get("seller_sku")), RowValues.text(row.get("account")))
+                    .equals(key(sellerSku, siteCode))) {
+                leadRow = row;
+                break;
+            }
+        }
+        Integer leadDays = leadRow == null ? null : inTransitDays(leadRow);
+        Integer stockSeaDays = leadRow == null ? null : intOrNull(decimal(leadRow.get("fast_sea_arrival_days")));
+        Integer stockAirDays = leadRow == null ? null : intOrNull(decimal(leadRow.get("air_arrival_days")));
+
+        // 发运单批次
+        List<Map<String, Object>> shipmentRows = mapper.selectShipmentsBySku(sellerSku, siteCode);
+        TreeMap<LocalDate, int[]> closedGroups = new TreeMap<>();
+        Map<String, OpenGroup> openGroups = new LinkedHashMap<>();
+        List<BigDecimal> seaDaysList = new ArrayList<>();
+        List<BigDecimal> airDaysList = new ArrayList<>();
+        for (Map<String, Object> row : shipmentRows) {
+            int qty = (int) longValue(row.get("quantity"));
+            LocalDate arrival = parseDate(row.get("arrival_date"));
+            LocalDate shipDate = parseDate(row.get("shipment_date"));
+            String type = RowValues.text(row.get("logistics_type"));
+            Integer transit = row.get("in_transit_days") == null ? null : intOrNull(decimal(row.get("in_transit_days")));
+            if (transit == null) {
+                transit = intOrNull(decimal(row.get("calc_days")));
+            }
+            boolean closed = "CLOSED".equalsIgnoreCase(RowValues.text(row.get("platform_order_status")));
+            if (transit != null) {
+                if (type.contains("海运")) {
+                    seaDaysList.add(BigDecimal.valueOf(transit));
+                } else if (type.contains("空运")) {
+                    airDaysList.add(BigDecimal.valueOf(transit));
+                }
+            }
+            if (closed) {
+                int[] holder = closedGroups.get(arrival);
+                if (holder == null) {
+                    closedGroups.put(arrival, new int[]{qty});
+                } else {
+                    holder[0] += qty;
+                }
+            } else {
+                String groupKey = arrival + "|" + type;
+                OpenGroup group = openGroups.get(groupKey);
+                if (group == null) {
+                    group = new OpenGroup(arrival, type, shipDate);
+                    openGroups.put(groupKey, group);
+                }
+                group.quantity += qty;
+                if (shipDate != null && (group.shipDate == null || shipDate.isBefore(group.shipDate))) {
+                    group.shipDate = shipDate;
+                }
+                group.transitSum = group.transitSum.add(BigDecimal.valueOf(transit == null ? 0 : transit));
+                group.transitCount++;
+            }
+        }
+
+        Integer seaDays = stockSeaDays != null ? stockSeaDays : averageInt(seaDaysList);
+        Integer airDays = stockAirDays != null ? stockAirDays : averageInt(airDaysList);
+
+        List<Batch> batches = new ArrayList<>();
+        // 在库批次：以库存列表的在库数量为准；能对上发运单已到货批次时按到货日拆分
+        int closedTotal = 0;
+        for (int[] holder : closedGroups.values()) {
+            closedTotal += holder[0];
+        }
+        if (inStock > 0) {
+            if (closedTotal > 0 && closedTotal <= inStock) {
+                for (Map.Entry<LocalDate, int[]> entry : closedGroups.entrySet()) {
+                    LocalDate date = entry.getKey();
+                    batches.add(newBatch("在库(" + (date == null ? "--" : date.format(MD)) + "到货)",
+                            entry.getValue()[0], null, "", null, date == null ? today : date, "在库", "发运单"));
+                }
+                int rest = inStock - closedTotal;
+                if (rest > 0) {
+                    batches.add(newBatch("在库(其他)", rest, null, "", null, today, "在库", "库存盘点"));
+                }
+            } else {
+                LocalDate lastClosed = closedGroups.isEmpty() ? null : closedGroups.lastKey();
+                String name = lastClosed == null ? "在库" : "在库(" + lastClosed.format(MD) + "到货)";
+                batches.add(newBatch(name, inStock, null, "", null, lastClosed == null ? today : lastClosed,
+                        "在库", "库存盘点"));
+            }
+        }
+        // 在途批次
+        int openTotal = 0;
+        for (OpenGroup group : openGroups.values()) {
+            openTotal += group.quantity;
+        }
+        int defaultLead = leadDays == null ? 30 : leadDays;
+        if (inTransit > 0) {
+            if (openTotal > 0 && openTotal <= inTransit) {
+                for (OpenGroup group : openGroups.values()) {
+                    LocalDate arrival = group.arrival == null ? today.plusDays(defaultLead) : group.arrival;
+                    Integer transit = group.transitCount > 0
+                            ? group.transitSum.divide(BigDecimal.valueOf(group.transitCount), 0, RoundingMode.HALF_UP).intValue()
+                            : leadDays;
+                    batches.add(newBatch("在途(" + arrival.format(MD) + "到货)", group.quantity, group.shipDate,
+                            group.transportMode, transit, arrival, "在途", "发运单"));
+                }
+                int rest = inTransit - openTotal;
+                if (rest > 0) {
+                    LocalDate arrival = today.plusDays(defaultLead);
+                    batches.add(newBatch("在途(" + arrival.format(MD) + "到货)", rest, null, "", leadDays,
+                            arrival, "在途", "库存盘点"));
+                }
+            } else if (openTotal > inTransit) {
+                LocalDate earliest = null;
+                OpenGroup first = null;
+                for (OpenGroup group : openGroups.values()) {
+                    if (first == null) {
+                        first = group;
+                    }
+                    if (group.arrival != null && (earliest == null || group.arrival.isBefore(earliest))) {
+                        earliest = group.arrival;
+                    }
+                }
+                LocalDate arrival = earliest == null ? today.plusDays(defaultLead) : earliest;
+                String type = first == null ? "" : first.transportMode;
+                Integer transit = first != null && first.transitCount > 0
+                        ? first.transitSum.divide(BigDecimal.valueOf(first.transitCount), 0, RoundingMode.HALF_UP).intValue()
+                        : leadDays;
+                batches.add(newBatch("在途(" + arrival.format(MD) + "到货)", inTransit,
+                        first == null ? null : first.shipDate, type, transit, arrival, "在途", "发运单"));
+            } else {
+                LocalDate arrival = today.plusDays(defaultLead);
+                batches.add(newBatch("在途(" + arrival.format(MD) + "到货)", inTransit, null, "", leadDays,
+                        arrival, "在途", "库存盘点"));
+            }
+        }
+
+        // 按到货日先后 FIFO 模拟逐日消耗
+        batches.sort(Comparator.comparing((Batch batch) -> batch.arrivalDate)
+                .thenComparing(batch -> batch.status.equals("在库") ? 0 : 1)
+                .thenComparing(batch -> batch.name));
+        for (Batch batch : batches) {
+            batch.remaining = BigDecimal.ZERO;
+            batch.arrived = false;
+            batch.age90Date = batch.arrivalDate.plusDays(SAFETY_DAYS);
+        }
+
+        int horizon = Math.max(forecastDays, 365);
+        BigDecimal daily = BigDecimal.valueOf(monthlyUsed)
+                .divide(BigDecimal.valueOf(30), 6, RoundingMode.HALF_UP);
+        LocalDate stockoutDate = null;
+        int shortageDays = 0;
+        List<Map<String, Object>> series = new ArrayList<>();
+        List<String> ageAlerts = new ArrayList<>();
+
+        for (int d = 0; d <= horizon; d++) {
+            LocalDate date = today.plusDays(d);
+            for (Batch batch : batches) {
+                if (!batch.arrived && !batch.arrivalDate.isAfter(date)) {
+                    batch.arrived = true;
+                    batch.remaining = BigDecimal.valueOf(batch.quantity);
+                }
+            }
+            BigDecimal demand = daily;
+            // 曲线记录当天开始时的库存（在途到货后、当天消耗前）
+            BigDecimal totalRemaining = BigDecimal.ZERO;
+            for (Batch batch : batches) {
+                totalRemaining = totalRemaining.add(batch.remaining);
+            }
+            if (d <= forecastDays) {
+                List<Integer> perBatch = new ArrayList<>();
+                for (Batch batch : batches) {
+                    perBatch.add(batch.remaining.setScale(0, RoundingMode.FLOOR).intValue());
+                }
+                Map<String, Object> point = new LinkedHashMap<>();
+                point.put("date", date.toString());
+                point.put("total", totalRemaining.setScale(0, RoundingMode.FLOOR).intValue());
+                point.put("remaining", perBatch);
+                series.add(point);
+            }
+            for (Batch batch : batches) {
+                if (demand.compareTo(BigDecimal.ZERO) <= 0) {
+                    break;
+                }
+                if (batch.remaining.compareTo(BigDecimal.ZERO) <= 0) {
+                    continue;
+                }
+                if (batch.remaining.compareTo(demand) <= 0) {
+                    demand = demand.subtract(batch.remaining);
+                    batch.remaining = BigDecimal.ZERO;
+                } else {
+                    batch.remaining = batch.remaining.subtract(demand);
+                    demand = BigDecimal.ZERO;
+                }
+            }
+            BigDecimal totalAfter = BigDecimal.ZERO;
+            for (Batch batch : batches) {
+                totalAfter = totalAfter.add(batch.remaining);
+            }
+            int totalInt = totalAfter.setScale(0, RoundingMode.FLOOR).intValue();
+            if (monthlyUsed > 0 && totalInt <= 0) {
+                if (stockoutDate == null) {
+                    stockoutDate = date;
+                }
+                if (d < forecastDays) {
+                    shortageDays++;
+                }
+            }
+            for (Batch batch : batches) {
+                if (batch.arrived && batch.quantity > 0 && batch.depleteDate == null
+                        && batch.remaining.compareTo(BigDecimal.ZERO) <= 0) {
+                    batch.depleteDate = date;
+                    batch.daysAfterArrival = (int) ChronoUnit.DAYS.between(batch.arrivalDate, date);
+                }
+                if (batch.arrived && batch.age90Date.equals(date) && batch.remainingAtAge90 == null) {
+                    batch.remainingAtAge90 = batch.remaining.setScale(0, RoundingMode.FLOOR).intValue();
+                }
+            }
+        }
+
+        // 批次明细 + 库龄90天预警
+        List<Map<String, Object>> batchRows = new ArrayList<>();
+        LocalDate forecastEnd = today.plusDays(forecastDays);
+        for (Batch batch : batches) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", batch.name);
+            row.put("quantity", batch.quantity);
+            row.put("shipDate", batch.shipDate == null ? "" : batch.shipDate.toString());
+            row.put("transportMode", batch.transportMode);
+            row.put("transitDays", batch.transitDays);
+            row.put("arrivalDate", batch.arrivalDate.toString());
+            row.put("depleteDate", batch.depleteDate == null ? "" : batch.depleteDate.toString());
+            row.put("daysAfterArrival", batch.daysAfterArrival);
+            row.put("status", batch.status);
+            row.put("source", batch.source);
+            row.put("age90Date", batch.age90Date.toString());
+            row.put("remainingAtAge90", batch.remainingAtAge90);
+            batchRows.add(row);
+
+            if (batch.remainingAtAge90 != null && batch.remainingAtAge90 > 0
+                    && !batch.age90Date.isBefore(today) && !batch.age90Date.isAfter(forecastEnd)) {
+                ageAlerts.add("批次「" + batch.name + "」将于" + batch.age90Date
+                        + "达到库龄90天，预计仍有" + batch.remainingAtAge90 + "件未售出");
+            }
+        }
+
+        List<Map<String, Object>> alerts = new ArrayList<>();
+        if (monthlyUsed <= 0) {
+            alerts.add(alert("info", "近30天无销量且未设置月销，无法预测断货"));
+        } else if (stockoutDate != null) {
+            alerts.add(alert("danger", "预计" + stockoutDate + "断货，预测期内共" + shortageDays + "天无库存"));
+        } else {
+            alerts.add(alert("success", "预测期内（" + forecastDays + "天）库存充足，不会断货"));
+        }
+        for (String text : ageAlerts) {
+            alerts.add(alert("warning", text));
+        }
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("sellerSkuSite", RowValues.text(inv.get("sellerSkuSite")));
+        summary.put("productName", RowValues.text(inv.get("productName")));
+        summary.put("sellerSku", sellerSku);
+        summary.put("asin", asin);
+        summary.put("siteCode", siteCode);
+        summary.put("site", RowValues.text(inv.get("site")));
+        summary.put("inStock", inStock);
+        summary.put("inTransitTotal", inTransit);
+        summary.put("sales30d", sales30d);
+        summary.put("monthlySalesUsed", monthlyUsed);
+        summary.put("monthlySalesManual", manual);
+        summary.put("dailySales", daily.setScale(2, RoundingMode.HALF_UP));
+        summary.put("forecastDays", forecastDays);
+        summary.put("stockoutDate", stockoutDate == null ? "" : stockoutDate.toString());
+        summary.put("shortageDays", shortageDays);
+        summary.put("stockoutCountdown", stockoutDate == null ? null
+                : (int) ChronoUnit.DAYS.between(today, stockoutDate));
+
+        Map<String, Object> transitDays = new LinkedHashMap<>();
+        transitDays.put("sea", seaDays);
+        transitDays.put("air", airDays);
+
+        return new InventoryForecast(summary, transitDays, alerts, batchRows, series);
+    }
+
+    @Override
     public void setIgnored(String sellerSkuSite, boolean ignored) {
         if (sellerSkuSite == null || sellerSkuSite.isBlank()) {
             throw BizException.badRequest("seller_sku_site 不能为空");
@@ -348,6 +661,91 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
             express = BigDecimal.ZERO;
         }
         return avg.add(transport).add(express).setScale(0, RoundingMode.HALF_UP).intValue();
+    }
+
+    private Map<String, Object> alert(String level, String text) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("level", level);
+        item.put("text", text);
+        return item;
+    }
+
+    private Batch newBatch(String name, int quantity, LocalDate shipDate, String transportMode,
+                           Integer transitDays, LocalDate arrivalDate, String status, String source) {
+        Batch batch = new Batch();
+        batch.name = name;
+        batch.quantity = quantity;
+        batch.shipDate = shipDate;
+        batch.transportMode = transportMode == null ? "" : transportMode;
+        batch.transitDays = transitDays;
+        batch.arrivalDate = arrivalDate;
+        batch.status = status;
+        batch.source = source;
+        return batch;
+    }
+
+    private Integer intOrNull(BigDecimal value) {
+        return value == null ? null : value.setScale(0, RoundingMode.HALF_UP).intValue();
+    }
+
+    private Integer averageInt(List<BigDecimal> values) {
+        if (values == null || values.isEmpty()) {
+            return null;
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (BigDecimal value : values) {
+            sum = sum.add(value);
+        }
+        return sum.divide(BigDecimal.valueOf(values.size()), 0, RoundingMode.HALF_UP).intValue();
+    }
+
+    private LocalDate parseDate(Object value) {
+        String text = RowValues.text(value);
+        if (text.isEmpty()) {
+            return null;
+        }
+        if (text.length() > 10) {
+            text = text.substring(0, 10);
+        }
+        try {
+            return LocalDate.parse(text.replace('/', '-'));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** 发运单在途批次聚合（按到货日 + 运输方式）。 */
+    private static final class OpenGroup {
+        private final LocalDate arrival;
+        private final String transportMode;
+        private LocalDate shipDate;
+        private int quantity;
+        private BigDecimal transitSum = BigDecimal.ZERO;
+        private int transitCount;
+
+        private OpenGroup(LocalDate arrival, String transportMode, LocalDate shipDate) {
+            this.arrival = arrival;
+            this.transportMode = transportMode;
+            this.shipDate = shipDate;
+        }
+    }
+
+    /** 预测批次（在库批次或到货批次）。 */
+    private static final class Batch {
+        private String name;
+        private int quantity;
+        private LocalDate shipDate;
+        private String transportMode;
+        private Integer transitDays;
+        private LocalDate arrivalDate;
+        private String status;
+        private String source;
+        private BigDecimal remaining = BigDecimal.ZERO;
+        private boolean arrived;
+        private LocalDate depleteDate;
+        private Integer daysAfterArrival;
+        private LocalDate age90Date;
+        private Integer remainingAtAge90;
     }
 
     private String key(String a, String b) {

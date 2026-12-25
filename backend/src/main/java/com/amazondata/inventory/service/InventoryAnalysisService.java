@@ -1,6 +1,7 @@
 package com.amazondata.inventory.service;
 
 import com.amazondata.inventory.dto.InventoryAnalysis;
+import com.amazondata.inventory.dto.InventoryForecast;
 
 /**
  * 库存分析：断货预测与忽略管理。
@@ -18,4 +19,13 @@ public interface InventoryAnalysisService {
 
     /** 忽略 / 取消忽略一个 SKU。 */
     void setIgnored(String sellerSkuSite, boolean ignored);
+
+    /**
+     * 单个 SKU 的库存预测（批次到货 + 逐日消耗）。
+     *
+     * @param sellerSkuSite SKU 唯一键
+     * @param monthlySales  月销使用值（为空则默认取近 30 天销量）
+     * @param days          预测天数（默认 180）
+     */
+    InventoryForecast forecast(String sellerSkuSite, Integer monthlySales, Integer days);
 }
