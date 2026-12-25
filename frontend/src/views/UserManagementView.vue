@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createUser, deactivateUser, fetchRoles, fetchUsers, updateUser } from '@/api/users'
+import { createUser, deactivateUser, fetchMenus, fetchRoles, fetchUsers, updateUser } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
-import type { RoleOption, UserRow } from '@/types/auth'
+import type { MenuNode, RoleOption, UserRow } from '@/types/auth'
 
 const auth = useAuthStore()
 
 const rows = ref<UserRow[]>([])
 const roles = ref<RoleOption[]>([])
+const menuTree = ref<MenuNode[]>([])
+const menuTreeRef = ref<{ setCheckedKeys: (keys: number[]) => void; getCheckedKeys: () => (number | string)[]; getHalfCheckedKeys: () => (number | string)[] } | null>(null)
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(50)
@@ -29,7 +31,14 @@ const form = reactive({
   status: 1,
   remark: '',
   role_ids: [] as number[],
+  menu_ids: [] as number[],
 })
+
+const ADMIN_ROLE_NAME = '管理员'
+
+const isAdminSelected = computed(() =>
+  form.role_ids.some((id) => roles.value.some((role) => role.id === id && role.role_name === ADMIN_ROLE_NAME)),
+)
 
 const dialogTitle = computed(() => (editingId.value === null ? '新增用户' : '编辑用户'))
 
@@ -57,6 +66,42 @@ async function loadRoles() {
   }
 }
 
+async function loadMenus() {
+  try {
+    const result = await fetchMenus()
+    menuTree.value = result.menus
+  } catch (error) {
+    ElMessage.error((error as Error).message)
+  }
+}
+
+/** 菜单树叶子节点（页面菜单）ID 列表 */
+function leafMenuIds(nodes: MenuNode[] = menuTree.value): number[] {
+  const ids: number[] = []
+  for (const node of nodes) {
+    if (node.children && node.children.length) {
+      ids.push(...leafMenuIds(node.children))
+    } else {
+      ids.push(node.id)
+    }
+  }
+  return ids
+}
+
+function syncMenuTreeChecked(ids: number[]) {
+  nextTick(() => {
+    const tree = menuTreeRef.value
+    if (!tree) return
+    tree.setCheckedKeys(ids)
+  })
+}
+
+function onRoleChange() {
+  if (isAdminSelected.value) {
+    syncMenuTreeChecked(leafMenuIds())
+  }
+}
+
 function changePageSize() {
   page.value = 1
   loadUsers()
@@ -71,9 +116,11 @@ function openCreate() {
     status: 1,
     remark: '',
     role_ids: roles.value.length ? [roles.value[roles.value.length - 1].id] : [],
+    menu_ids: [],
   })
   saveError.value = ''
   dialogVisible.value = true
+  syncMenuTreeChecked(leafMenuIds())
 }
 
 function openEdit(row: UserRow) {
@@ -85,9 +132,12 @@ function openEdit(row: UserRow) {
     status: Number(row.status),
     remark: row.remark ?? '',
     role_ids: (row.roles ?? []).map((role) => Number(role.id)),
+    menu_ids: row.menu_ids ?? [],
   })
   saveError.value = ''
   dialogVisible.value = true
+  const assigned = new Set((row.menu_ids ?? []).map((id) => Number(id)))
+  syncMenuTreeChecked(leafMenuIds().filter((id) => assigned.has(id)))
 }
 
 async function save() {
@@ -109,6 +159,14 @@ async function save() {
     saveError.value = '请至少选择一个角色'
     return
   }
+  const tree = menuTreeRef.value
+  const checkedKeys = tree ? tree.getCheckedKeys().map((key) => Number(key)) : []
+  const halfKeys = tree ? tree.getHalfCheckedKeys().map((key) => Number(key)) : []
+  const menuIds = isAdminSelected.value ? [] : Array.from(new Set([...checkedKeys, ...halfKeys]))
+  if (!isAdminSelected.value && !checkedKeys.length) {
+    saveError.value = '请至少为该账号分配一个菜单'
+    return
+  }
 
   saving.value = true
   try {
@@ -120,6 +178,7 @@ async function save() {
         status: form.status,
         remark: form.remark.trim(),
         role_ids: form.role_ids,
+        menu_ids: menuIds,
       })
       ElMessage.success('用户已新增')
     } else {
@@ -128,6 +187,7 @@ async function save() {
         status: form.status,
         remark: form.remark.trim(),
         role_ids: form.role_ids,
+        menu_ids: menuIds,
       }
       if (form.password) payload.password = form.password
       await updateUser(editingId.value, payload)
@@ -170,7 +230,7 @@ function roleNames(row: UserRow) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadRoles(), loadUsers()])
+  await Promise.all([loadRoles(), loadMenus(), loadUsers()])
 })
 </script>
 
@@ -197,6 +257,12 @@ onMounted(async () => {
           <template #default="{ row }">
             <el-tag v-for="name in roleNames(row)" :key="name" size="small" effect="plain" class="role-tag">{{ name }}</el-tag>
             <span v-if="!roleNames(row).length" class="muted">未分配</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="菜单" width="120">
+          <template #default="{ row }">
+            <span v-if="(row.roles ?? []).some((role: { role_name?: string }) => role.role_name === ADMIN_ROLE_NAME)" class="muted">全部（管理员）</span>
+            <span v-else>已分配 {{ (row.menu_ids ?? []).length }} 个</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90">
@@ -243,7 +309,7 @@ onMounted(async () => {
       </div>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px" append-to-body>
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="620px" append-to-body>
       <el-alert v-if="saveError" :title="`保存失败：${saveError}`" type="error" show-icon :closable="false" class="dialog-error" />
       <el-form label-width="96px">
         <el-form-item label="用户名" required>
@@ -262,9 +328,28 @@ onMounted(async () => {
           <el-input v-model="form.real_name" maxlength="64" />
         </el-form-item>
         <el-form-item label="角色" required>
-          <el-select v-model="form.role_ids" multiple placeholder="请选择角色" class="full">
+          <el-select v-model="form.role_ids" multiple placeholder="请选择角色" class="full" @change="onRoleChange">
             <el-option v-for="role in roles" :key="role.id" :label="role.role_name" :value="role.id" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="菜单">
+          <div class="menu-picker">
+            <div class="menu-picker-hint">
+              <template v-if="isAdminSelected">管理员默认拥有全部菜单，无需单独分配</template>
+              <template v-else>勾选该账号登录后左侧可见的菜单（菜单统一维护在 sys_menu 表）</template>
+            </div>
+            <el-tree
+              ref="menuTreeRef"
+              :data="menuTree"
+              node-key="id"
+              show-checkbox
+              default-expand-all
+              :props="{ label: 'label', children: 'children' }"
+              :default-checked-keys="[]"
+              class="menu-tree"
+              :class="{ disabled: isAdminSelected }"
+            />
+          </div>
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
@@ -335,5 +420,30 @@ onMounted(async () => {
 
 .full {
   width: 100%;
+}
+
+.menu-picker {
+  width: 100%;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #fafbfc;
+}
+
+.menu-picker-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 6px;
+}
+
+.menu-tree {
+  max-height: 240px;
+  overflow: auto;
+  background: transparent;
+}
+
+.menu-tree.disabled {
+  opacity: 0.6;
+  pointer-events: none;
 }
 </style>

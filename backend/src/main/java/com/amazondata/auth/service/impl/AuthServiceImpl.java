@@ -2,6 +2,7 @@ package com.amazondata.auth.service.impl;
 
 import com.amazondata.auth.DataScope;
 import com.amazondata.auth.LoginUser;
+import com.amazondata.auth.MenuTree;
 import com.amazondata.auth.PasswordHasher;
 import com.amazondata.auth.Permissions;
 import com.amazondata.auth.TokenService;
@@ -76,8 +77,17 @@ public class AuthServiceImpl implements AuthService {
     private UserProfile toProfile(LoginUser user) {
         String scope = DataScope.operationOf(user);
         DataScopeInfo dataScope = new DataScopeInfo(scope != null, scope, user.roles());
+        List<Map<String, Object>> menus = menuTree(user.id(), user.roles());
         return new UserProfile(user.id(), user.username(), user.realName(),
-                user.roles(), user.permissions(), dataScope);
+                user.roles(), user.permissions(), menus, dataScope);
+    }
+
+    /** 管理员返回全部启用菜单；其余账号返回 sys_user_menu 中分配且启用的菜单。 */
+    private List<Map<String, Object>> menuTree(long userId, List<String> roles) {
+        List<Map<String, Object>> flat = roles.contains(Permissions.ROLE_ADMIN)
+                ? mapper.selectAllEnabledMenus()
+                : mapper.selectEnabledMenusByUserId(userId);
+        return MenuTree.build(flat);
     }
 
     private List<String> roleNames(long userId) {

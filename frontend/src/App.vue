@@ -3,114 +3,26 @@ import { computed } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import type { MenuNode } from '@/types/auth'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-interface MenuItem {
-  index: string
-  label: string
-  icon?: string
-  permission?: string
-}
-
-interface MenuGroup {
-  index: string
-  label: string
-  icon: string
-  children: MenuItem[]
-}
-
 const isLoginPage = computed(() => route.path === '/login')
-
-const baseItems: MenuItem[] = [
-  { index: '/overview', label: '数据概览', icon: '▦' },
-  { index: '/basic-info', label: '基本信息', icon: 'B' },
-  { index: '/todo-list', label: '待办事项', icon: '✓' },
-  { index: '/order-data', label: '订单列表', icon: 'O' },
-]
-
-/** 二级菜单：日跟进 */
-const followGroups: MenuGroup[] = [
-  {
-    index: 'day-follow',
-    label: '日跟进',
-    icon: 'D',
-    children: [
-      { index: '/day-data', label: '日数据跟进' },
-      { index: '/product-operation-logs', label: '商品操作日志' },
-    ],
-  },
-]
-
-/** 二级菜单：备货发运 */
-const stockGroups: MenuGroup[] = [
-  {
-    index: 'stock-shipping',
-    label: '备货发运',
-    icon: '▩',
-    children: [
-      { index: '/stock-board', label: '备货看板' },
-      { index: '/shipment-orders', label: '发运单信息' },
-    ],
-  },
-]
-
-/** 二级菜单：库存管理 */
-const inventoryGroups: MenuGroup[] = [
-  {
-    index: 'inventory-manage',
-    label: '库存管理',
-    icon: 'I',
-    children: [
-      { index: '/inventory-list', label: '库存列表' },
-      { index: '/inventory-analysis', label: '库存分析' },
-    ],
-  },
-]
-
-/** 二级菜单：广告活动 */
-const adGroups: MenuGroup[] = [
-  {
-    index: 'ad-activity',
-    label: '广告活动',
-    icon: 'A',
-    children: [
-      { index: '/ad-monitor', label: '广告监控' },
-      { index: '/ad-alerts', label: '广告提醒' },
-    ],
-  },
-]
-
-const menuGroups: MenuGroup[] = [...followGroups, ...stockGroups, ...inventoryGroups, ...adGroups]
-
-const settingItems: MenuItem[] = [
-  { index: '/settings/tag-groups', label: '标签组', permission: 'settings:write' },
-  { index: '/settings/tags', label: '标签', permission: 'tag:write' },
-  { index: '/users', label: '用户管理', permission: 'user:manage' },
-  { index: '/operation-logs', label: '操作日志' },
-]
-
-const visibleSettingItems = computed(() =>
-  settingItems.filter((item) => !item.permission || auth.can(item.permission)),
-)
-
+/** 菜单完全由 sys_menu + sys_user_menu 驱动（登录后由 /api/auth/me 返回） */
+const menus = computed<MenuNode[]>(() => auth.user?.menus ?? [])
 const activeMenu = computed(() => route.path)
 
-const settingsOpen = computed(() =>
-  route.path.startsWith('/settings') || route.path === '/users' || route.path === '/operation-logs',
-)
-
-/** 当前路由落在哪些二级菜单内，用于自动展开 */
+/** 当前路由落在哪些目录菜单内，用于自动展开 */
 const openedGroups = computed(() => {
   const opened: string[] = []
-  for (const group of menuGroups) {
-    if (group.children.some((child) => route.path === child.index || route.path.startsWith(`${child.index}/`))) {
-      opened.push(group.index)
+  for (const node of menus.value) {
+    if (node.children?.length
+      && node.children.some((child) => route.path === child.path || route.path.startsWith(`${child.path}/`))) {
+      opened.push(String(node.id))
     }
   }
-  if (settingsOpen.value) opened.push('settings')
   return opened
 })
 
@@ -132,28 +44,21 @@ async function handleLogout() {
         <span class="brand-text">Amazon Data</span>
       </div>
       <el-menu :default-active="activeMenu" router class="menu" :default-openeds="openedGroups">
-        <el-menu-item v-for="item in baseItems" :key="item.index" :index="item.index">
-          <span class="menu-icon">{{ item.icon }}</span>
-          <span>{{ item.label }}</span>
-        </el-menu-item>
-        <el-sub-menu v-for="group in menuGroups" :key="group.index" :index="group.index">
-          <template #title>
-            <span class="menu-icon">{{ group.icon }}</span>
-            <span>{{ group.label }}</span>
-          </template>
-          <el-menu-item v-for="child in group.children" :key="child.index" :index="child.index">
-            <span>{{ child.label }}</span>
+        <template v-for="node in menus" :key="node.id">
+          <el-sub-menu v-if="node.children && node.children.length" :index="String(node.id)">
+            <template #title>
+              <span class="menu-icon">{{ node.icon }}</span>
+              <span>{{ node.label }}</span>
+            </template>
+            <el-menu-item v-for="child in node.children" :key="child.id" :index="child.path">
+              <span>{{ child.label }}</span>
+            </el-menu-item>
+          </el-sub-menu>
+          <el-menu-item v-else :index="node.path">
+            <span class="menu-icon">{{ node.icon }}</span>
+            <span>{{ node.label }}</span>
           </el-menu-item>
-        </el-sub-menu>
-        <el-sub-menu v-if="visibleSettingItems.length" index="settings">
-          <template #title>
-            <span class="menu-icon">⚙</span>
-            <span>基础设置</span>
-          </template>
-          <el-menu-item v-for="item in visibleSettingItems" :key="item.index" :index="item.index">
-            <span>{{ item.label }}</span>
-          </el-menu-item>
-        </el-sub-menu>
+        </template>
       </el-menu>
     </el-aside>
     <el-container>

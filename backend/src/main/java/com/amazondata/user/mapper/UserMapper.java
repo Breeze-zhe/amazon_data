@@ -24,6 +24,10 @@ public interface UserMapper {
 
     List<Map<String, Object>> selectRoleLinks(@Param("userIds") List<Long> userIds);
 
+    List<Map<String, Object>> selectMenuLinks(@Param("userIds") List<Long> userIds);
+
+    List<Long> selectEnabledMenuIds(@Param("ids") List<Long> ids);
+
     int insert(@Param("username") String username,
                @Param("password") String password,
                @Param("realName") String realName,
@@ -40,6 +44,10 @@ public interface UserMapper {
     int deleteRoles(@Param("userId") long userId);
 
     int insertRole(@Param("userId") long userId, @Param("roleId") long roleId);
+
+    int deleteMenus(@Param("userId") long userId);
+
+    int insertMenu(@Param("userId") long userId, @Param("menuId") long menuId);
 
     int deactivate(@Param("id") long id);
 

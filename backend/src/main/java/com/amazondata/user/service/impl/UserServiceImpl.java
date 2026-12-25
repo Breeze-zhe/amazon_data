@@ -1,5 +1,6 @@
 package com.amazondata.user.service.impl;
 
+import com.amazondata.auth.MenuTree;
 import com.amazondata.auth.PasswordHasher;
 import com.amazondata.auth.Permissions;
 import com.amazondata.auth.mapper.AuthMapper;
@@ -54,10 +55,17 @@ public class UserServiceImpl implements UserService {
                 role.put("role_name", RowValues.text(link.get("role_name")));
                 rolesByUser.computeIfAbsent(userId, ignored -> new ArrayList<>()).add(role);
             }
+            Map<Long, List<Long>> menusByUser = new LinkedHashMap<>();
+            for (Map<String, Object> link : mapper.selectMenuLinks(ids)) {
+                long userId = ((Number) link.get("user_id")).longValue();
+                long menuId = ((Number) link.get("menu_id")).longValue();
+                menusByUser.computeIfAbsent(userId, ignored -> new ArrayList<>()).add(menuId);
+            }
             for (Map<String, Object> record : records) {
                 Map<String, Object> row = RowValues.serializeRow(record);
                 long userId = ((Number) record.get("id")).longValue();
                 row.put("roles", rolesByUser.getOrDefault(userId, List.of()));
+                row.put("menu_ids", menusByUser.getOrDefault(userId, List.of()));
                 rows.add(row);
             }
         }
@@ -87,6 +95,9 @@ public class UserServiceImpl implements UserService {
         }
         List<Long> roleIds = parseRoleIds(payload.get("role_ids"));
         ensureRolesEnabled(roleIds);
+        List<Long> menuIds = parseMenuIds(payload.get("menu_ids"));
+        ensureMenusEnabled(menuIds);
+        ensureMenusRequired(roleIds, menuIds);
         if (mapper.selectByUsername(username) != null) {
             throw BizException.conflict("用户名已存在");
         }
@@ -96,6 +107,9 @@ public class UserServiceImpl implements UserService {
         long userId = mapper.selectLastInsertId();
         for (Long roleId : roleIds) {
             mapper.insertRole(userId, roleId);
+        }
+        for (Long menuId : menuIds) {
+            mapper.insertMenu(userId, menuId);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", userId);
@@ -130,6 +144,12 @@ public class UserServiceImpl implements UserService {
         List<Long> roleIds = parseRoleIds(payload.get("role_ids"));
         ensureRolesEnabled(roleIds);
         ensureAdminRemains(id, status, roleIds);
+        boolean hasMenuPayload = payload.containsKey("menu_ids");
+        List<Long> menuIds = hasMenuPayload ? parseMenuIds(payload.get("menu_ids")) : null;
+        if (menuIds != null) {
+            ensureMenusEnabled(menuIds);
+            ensureMenusRequired(roleIds, menuIds);
+        }
 
         mapper.updateBasic(id, realName.isEmpty() ? null : realName, status, remark.isEmpty() ? null : remark);
         if (!password.isEmpty()) {
@@ -138,6 +158,12 @@ public class UserServiceImpl implements UserService {
         mapper.deleteRoles(id);
         for (Long roleId : roleIds) {
             mapper.insertRole(id, roleId);
+        }
+        if (menuIds != null) {
+            mapper.deleteMenus(id);
+            for (Long menuId : menuIds) {
+                mapper.insertMenu(id, menuId);
+            }
         }
     }
 
@@ -163,6 +189,11 @@ public class UserServiceImpl implements UserService {
         return authMapper.selectRoles().stream()
                 .map(RowValues::serializeRow)
                 .toList();
+    }
+
+    @Override
+    public List<Map<String, Object>> menus() {
+        return MenuTree.build(authMapper.selectAllEnabledMenus());
     }
 
     /** 目标账号原本是启用状态的管理员、修改后不再是，且这是最后一个管理员时拒绝。 */
@@ -221,6 +252,47 @@ public class UserServiceImpl implements UserService {
             throw BizException.badRequest("请至少选择一个角色");
         }
         return new ArrayList<>(ids);
+    }
+
+    /** 菜单 ID 解析：允许为空列表。 */
+    private List<Long> parseMenuIds(Object value) {
+        if (value == null) {
+            return new ArrayList<>();
+        }
+        if (!(value instanceof List<?> list)) {
+            throw BizException.badRequest("菜单 ID 格式不正确");
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (item instanceof Number number) {
+                ids.add(number.longValue());
+            } else if (item instanceof String text && text.matches("\\d+")) {
+                ids.add(Long.parseLong(text));
+            } else {
+                throw BizException.badRequest("菜单 ID 格式不正确");
+            }
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private void ensureMenusEnabled(List<Long> menuIds) {
+        if (menuIds == null || menuIds.isEmpty()) {
+            return;
+        }
+        List<Long> enabled = mapper.selectEnabledMenuIds(menuIds);
+        if (enabled.size() != menuIds.size()) {
+            throw BizException.badRequest("存在不存在或已停用的菜单");
+        }
+    }
+
+    /** 非管理员账号必须至少分配一个菜单（管理员默认拥有全部菜单）。 */
+    private void ensureMenusRequired(List<Long> roleIds, List<Long> menuIds) {
+        if (roleIdNames(roleIds).contains(Permissions.ROLE_ADMIN)) {
+            return;
+        }
+        if (menuIds == null || menuIds.isEmpty()) {
+            throw BizException.badRequest("请至少为该账号分配一个菜单");
+        }
     }
 
     private String text(Object value) {

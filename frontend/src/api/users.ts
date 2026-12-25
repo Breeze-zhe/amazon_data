@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { RoleOption, UserPage } from '@/types/auth'
+import type { MenuNode, RoleOption, UserPage } from '@/types/auth'
 
 export interface UserPayload {
   username?: string
@@ -8,6 +8,7 @@ export interface UserPayload {
   status: number
   remark: string
   role_ids: number[]
+  menu_ids?: number[]
 }
 
 export const fetchUsers = (params: { page: number; page_size: number; search?: string }) =>
@@ -24,3 +25,6 @@ export const deactivateUser = (id: number) =>
 
 export const fetchRoles = () =>
   request<{ roles: RoleOption[] }>({ url: '/api/roles', method: 'get' })
+
+export const fetchMenus = () =>
+  request<{ menus: MenuNode[] }>({ url: '/api/menus', method: 'get' })

@@ -16,4 +16,7 @@ public interface UserService {
     void deactivate(long id, long operatorId);
 
     List<Map<String, Object>> roles();
+
+    /** 全部启用菜单（树形，供用户管理勾选分配）。 */
+    List<Map<String, Object>> menus();
 }

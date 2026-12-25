@@ -71,4 +71,10 @@ public class UserController {
     public Result<Map<String, List<Map<String, Object>>>> roles() {
         return Result.ok(Map.of("roles", service.roles()));
     }
+
+    @Operation(summary = "菜单树（sys_menu，供用户分配菜单勾选）")
+    @GetMapping("/menus")
+    public Result<Map<String, List<Map<String, Object>>>> menus() {
+        return Result.ok(Map.of("menus", service.menus()));
+    }
 }

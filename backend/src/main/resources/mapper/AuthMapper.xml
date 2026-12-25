@@ -28,6 +28,25 @@
         ORDER BY `sort_no`, `id`
     </select>
 
+    <sql id="menuColumns">
+        m.`id`, m.`parent_id`, m.`menu_name`, m.`route_path`, m.`icon`, m.`permission`, m.`menu_type`, m.`sort_no`
+    </sql>
+
+    <select id="selectAllEnabledMenus" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="menuColumns"/>
+        FROM `sys_menu` m
+        WHERE m.`status` = 1
+        ORDER BY m.`sort_no`, m.`id`
+    </select>
+
+    <select id="selectEnabledMenusByUserId" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="menuColumns"/>
+        FROM `sys_menu` m
+        JOIN `sys_user_menu` um ON um.`menu_id` = m.`id`
+        WHERE um.`user_id` = #{userId} AND m.`status` = 1
+        ORDER BY m.`sort_no`, m.`id`
+    </select>
+
     <update id="updateLastLogin">
         UPDATE `amz_user` SET `last_login_time` = NOW() WHERE `id` = #{id}
     </update>

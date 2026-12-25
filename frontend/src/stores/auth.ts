@@ -29,6 +29,7 @@ export const useAuthStore = defineStore('auth', {
     roleNames: (state) => state.user?.roles ?? [],
     dataScopeRestricted: (state) => Boolean(state.user?.data_scope?.restricted),
     dataScopeOperation: (state) => state.user?.data_scope?.operation ?? '',
+    menus: (state) => state.user?.menus ?? [],
   },
   actions: {
     can(permission: string) {

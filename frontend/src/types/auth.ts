@@ -4,12 +4,25 @@ export interface DataScopeInfo {
   roles: string[]
 }
 
+export interface MenuNode {
+  id: number
+  parent_id: number
+  label: string
+  path: string
+  icon: string
+  permission: string
+  menu_type: number
+  sort_no: number
+  children: MenuNode[]
+}
+
 export interface UserProfile {
   id: number
   username: string
   real_name: string
   roles: string[]
   permissions: string[]
+  menus?: MenuNode[]
   data_scope?: DataScopeInfo
 }
 
@@ -28,6 +41,7 @@ export interface UserRow {
   last_login_time: string
   create_time: string
   roles: RoleBrief[]
+  menu_ids?: number[]
 }
 
 export interface RoleBrief {

@@ -127,12 +127,31 @@ const router = createRouter({
   ],
 })
 
+/** 当前账号已分配菜单对应的可访问路由 */
+function allowedMenuPaths(auth: ReturnType<typeof useAuthStore>): string[] {
+  const paths: string[] = []
+  for (const node of auth.menus ?? []) {
+    if (node.children?.length) {
+      for (const child of node.children) {
+        if (child.path) paths.push(child.path)
+      }
+    } else if (node.path) {
+      paths.push(node.path)
+    }
+  }
+  return paths
+}
+
+function firstMenuPath(auth: ReturnType<typeof useAuthStore>): string {
+  return allowedMenuPaths(auth)[0] || '/overview'
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
 
   if (to.meta.public) {
     if (to.path === '/login' && auth.isLoggedIn) {
-      return '/overview'
+      return firstMenuPath(auth)
     }
     return true
   }
@@ -141,7 +160,7 @@ router.beforeEach(async (to) => {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
 
-  if (!auth.user) {
+  if (!auth.user || !auth.user.menus) {
     try {
       await auth.refresh()
     } catch {
@@ -150,10 +169,21 @@ router.beforeEach(async (to) => {
     }
   }
 
+  const allowed = allowedMenuPaths(auth)
   const permission = to.meta.permission as string | undefined
   if (permission && !auth.can(permission)) {
     ElMessage.warning('当前账号没有访问该页面的权限')
-    return '/overview'
+    return allowed[0] || '/overview'
+  }
+
+  // 菜单权限：左侧菜单与可访问路由由 sys_menu + sys_user_menu 决定
+  if (allowed.length) {
+    if (!allowed.includes(to.path)) {
+      if (to.path !== '/' && to.path !== '/overview') {
+        ElMessage.warning('当前账号没有访问该页面的菜单权限')
+      }
+      return allowed[0]
+    }
   }
   return true
 })

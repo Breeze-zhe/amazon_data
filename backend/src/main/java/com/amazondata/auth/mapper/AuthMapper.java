@@ -21,4 +21,10 @@ public interface AuthMapper {
     List<Map<String, Object>> selectRoles();
 
     int updateLastLogin(@Param("id") long id);
+
+    /** 全部启用菜单（管理员可见全部菜单）。 */
+    List<Map<String, Object>> selectAllEnabledMenus();
+
+    /** 指定用户已分配且启用的菜单。 */
+    List<Map<String, Object>> selectEnabledMenusByUserId(@Param("userId") long userId);
 }
