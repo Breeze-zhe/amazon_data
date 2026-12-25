@@ -3,7 +3,6 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchOperations } from '@/api/basic'
-import { fetchDayData } from '@/api/daydata'
 import { fetchOrderOverview } from '@/api/order'
 import type { OrderOverview } from '@/types/business'
 
@@ -26,7 +25,6 @@ const router = useRouter()
 const loading = ref(false)
 const loaded = ref(false)
 const errorMessage = ref('')
-const dayDate = ref('')
 
 const orderOverview = ref<OrderOverview | null>(null)
 
@@ -43,13 +41,6 @@ const sections = reactive<Section[]>([
       { key: 'last_week_sales', label: '上周销售额', hint: '上周（上周一至上周日）销售额（USD）', view: '/order-data', value: 0 },
       { key: 'last_month_sales', label: '上月销售额', hint: '上月（上月1日至月末）销售额（USD）', view: '/order-data', value: 0 },
       { key: 'this_month_sales', label: '本月销售额', hint: '本月（本月1日至今日）销售额（USD）', view: '/order-data', value: 0 },
-    ],
-  },
-  {
-    key: 'day',
-    label: '日跟进风险项',
-    cards: [
-      { key: 'risk_count', label: '风险项', hint: '价格变化或购物车无', view: '/day-data', metric: 'risk', value: 0 },
     ],
   },
 ])
@@ -69,13 +60,9 @@ async function loadOverview() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [day, order] = await Promise.all([
-      fetchDayData({ page: 1, page_size: 1, metric: 'all' }),
-      fetchOrderOverview(),
-    ])
+    const order = await fetchOrderOverview()
     orderOverview.value = order
     Object.assign(summary, {
-      ...(day.summary ?? {}),
       yesterday_orders: order.yesterday_orders ?? 0,
       yesterday_sales: order.yesterday_sales ?? 0,
       this_week_sales: order.this_week_sales ?? 0,
@@ -83,7 +70,6 @@ async function loadOverview() {
       last_month_sales: order.last_month_sales ?? 0,
       this_month_sales: order.this_month_sales ?? 0,
     })
-    dayDate.value = day.date || ''
     sections.forEach((section) =>
       section.cards.forEach((card) => {
         card.value = summary[card.key] ?? 0
@@ -226,7 +212,6 @@ onMounted(() => {
     <section v-for="section in sections" :key="section.key" class="section">
       <div class="section-heading">
         <h2>{{ section.label }}</h2>
-        <span v-if="section.key === 'day' && dayDate" class="section-meta">数据日期：{{ dayDate }}</span>
         <span v-if="section.key === 'order' && orderOverview" class="section-meta">
           统计区间：{{ orderOverview.start_date }} 至 {{ orderOverview.end_date }}
         </span>
@@ -368,7 +353,7 @@ onMounted(() => {
       </p>
     </section>
 
-    <div v-if="loaded && !loading" class="footnote">数据来自订单表与日数据汇总字段。</div>
+    <div v-if="loaded && !loading" class="footnote">数据来自订单表汇总字段。</div>
   </div>
 </template>
 
@@ -470,10 +455,6 @@ onMounted(() => {
 
 .card-todo {
   border-left-color: #d48806;
-}
-
-.card-day {
-  border-left-color: #d03050;
 }
 
 .card-stock {
