@@ -184,10 +184,10 @@
     </select>
 
     <select id="selectLatestLeadTimes" resultType="java.util.LinkedHashMap">
-        SELECT seller_sku, account, avg_lead_time, first_leg_method,
+        SELECT seller_sku, account, avg_lead_time, first_leg_method, stocking_method,
                air_arrival_days, fast_sea_arrival_days, express_arrival_days
         FROM (
-            SELECT `seller_sku`, `account`, `avg_lead_time`, `first_leg_method`,
+            SELECT `seller_sku`, `account`, `avg_lead_time`, `first_leg_method`, `stocking_method`,
                    `air_arrival_days`, `fast_sea_arrival_days`, `express_arrival_days`,
                    ROW_NUMBER() OVER (PARTITION BY `seller_sku`, `account` ORDER BY `stock_date` DESC, `id` DESC) AS rn
             FROM `stock_data`

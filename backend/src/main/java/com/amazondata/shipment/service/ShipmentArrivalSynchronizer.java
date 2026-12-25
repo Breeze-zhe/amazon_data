@@ -34,7 +34,7 @@ import java.util.Map;
 public class ShipmentArrivalSynchronizer {
 
     private static final String STOCK_SQL = """
-            SELECT k.`seller_sku`, k.`account`, k.`avg_lead_time`, k.`first_leg_method`,
+            SELECT k.`seller_sku`, k.`account`, k.`avg_lead_time`, k.`stocking_method`,
                    k.`air_arrival_days`, k.`fast_sea_arrival_days`, k.`express_arrival_days`
             FROM (
                 SELECT d.*, ROW_NUMBER() OVER (
@@ -137,7 +137,7 @@ public class ShipmentArrivalSynchronizer {
             }
             result.putIfAbsent(key(sellerSku, account), new StockInfo(
                     decimal(row.get("avg_lead_time")),
-                    RowValues.text(row.get("first_leg_method")),
+                    RowValues.text(row.get("stocking_method")),
                     decimal(row.get("air_arrival_days")),
                     decimal(row.get("fast_sea_arrival_days")),
                     decimal(row.get("express_arrival_days"))
@@ -198,29 +198,22 @@ public class ShipmentArrivalSynchronizer {
     }
 
     /** 一个 seller_sku + 账号 的最新备货时效信息。 */
-    private record StockInfo(BigDecimal avgLeadTime, String firstLegMethod,
+    private record StockInfo(BigDecimal avgLeadTime, String stockingMethod,
                              BigDecimal airDays, BigDecimal fastSeaDays, BigDecimal expressDays) {
 
-        /** 在途天数 = 交期均值 + 对应运输方式天数 + 快递到货天数；缺少必要字段返回 null。 */
+        /** 在途天数 = 交期均值 + 头程到货天数 + 快递到货天数；缺少交期均值返回 null。
+         *  头程到货天数：按销售建议头程方式（stocking_method）取值，选了空运取空运天数，其余（海运/未填/其他）统一取快海天数。 */
         Integer inTransitDays() {
-            if (avgLeadTime == null || expressDays == null) {
+            if (avgLeadTime == null) {
                 return null;
             }
-            String method = firstLegMethod == null ? "" : firstLegMethod.trim();
-            BigDecimal transportDays = BigDecimal.ZERO;
-            if (method.contains("空运")) {
-                if (airDays == null) {
-                    return null;
-                }
-                transportDays = airDays;
-            } else if (method.contains("海运") || method.contains("快海")) {
-                if (fastSeaDays == null) {
-                    return null;
-                }
-                transportDays = fastSeaDays;
+            String advice = stockingMethod == null ? "" : stockingMethod.trim();
+            BigDecimal transportDays = advice.contains("空运") ? airDays : fastSeaDays;
+            if (transportDays == null) {
+                transportDays = BigDecimal.ZERO;
             }
-            // 陆运等其他头程方式不叠加运输段天数
-            BigDecimal total = avgLeadTime.add(transportDays).add(expressDays);
+            BigDecimal express = expressDays == null ? BigDecimal.ZERO : expressDays;
+            BigDecimal total = avgLeadTime.add(transportDays).add(express);
             return total.setScale(0, RoundingMode.HALF_UP).intValue();
         }
     }

@@ -35,7 +35,7 @@ import java.util.TreeMap;
  *   <li>数据源：amz_inventory_data 最近一次导入日期，一行一个 seller_sku+站点简称；产品名称取自基本信息表；</li>
  *   <li>在售/可售库存 = 在库（in_stock）；在售为 0 即为断货（在库=0）；</li>
  *   <li>日均销 = 订单表 amz_order_asin_day 近 30 天（今天往前 30 天）sku_count 合计 / 30，按 asin + 账号匹配；</li>
- *   <li>在途天数 = 备货表最新一周：交期均值 + 对应头程到货天数（空运→空运到货天数，海运/快海→快海到货天数，陆运等不叠加）+ 快递到货天数；</li>
+ *   <li>在途天数 = 备货表最新一周：交期均值 + 头程到货天数（按销售建议头程方式：选了空运取空运到货天数，其余/未填统一取快海到货天数）+ 快递到货天数；</li>
  *   <li>备货节奏：仅每周三可下单、下单后 8 天发出，发出后在途 N 天到货；</li>
  *   <li>可支撑天数 / 断货倒计时 = floor(在库 / 日均销)，预计断货日 = 今天 + 倒计时；</li>
  *   <li>距最迟备货 = 断货倒计时 − (距下周三 + 8 + 在途天数)；为负表示已来不及常规备货（需空运调拨），
@@ -646,13 +646,11 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
         if (avg == null) {
             return null;
         }
-        String method = RowValues.text(row.get("first_leg_method"));
-        BigDecimal transport = BigDecimal.ZERO;
-        if (method.contains("空运")) {
-            transport = decimal(row.get("air_arrival_days"));
-        } else if (method.contains("海运") || method.contains("快海")) {
-            transport = decimal(row.get("fast_sea_arrival_days"));
-        }
+        // 头程到货天数：按销售建议头程方式（stocking_method）取值，选了空运取空运到货天数，其余（海运/未填写/其他）统一取快海到货天数
+        String advice = RowValues.text(row.get("stocking_method"));
+        BigDecimal transport = advice.contains("空运")
+                ? decimal(row.get("air_arrival_days"))
+                : decimal(row.get("fast_sea_arrival_days"));
         if (transport == null) {
             transport = BigDecimal.ZERO;
         }
