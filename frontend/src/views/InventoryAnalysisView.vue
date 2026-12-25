@@ -1,5 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import * as echarts from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import {
+  GridComponent,
+  LegendComponent,
+  MarkAreaComponent,
+  MarkLineComponent,
+  MarkPointComponent,
+  TooltipComponent,
+} from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { EChartsType } from 'echarts/core'
+import type { EChartsOption } from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchInventoryAnalysis, fetchInventoryForecast, setInventoryIgnore } from '@/api/inventory'
 import { useAuthStore } from '@/stores/auth'
@@ -77,6 +90,7 @@ function cancelTestForm() {
 function clearTestState() {
   testItems.value = []
   testFormVisible.value = false
+  disposeChart()
 }
 
 function confirmTestForm() {
@@ -214,7 +228,7 @@ async function handleIgnore(row: InventoryAnalysisRow, ignored: boolean) {
 
 function openForecast(row: InventoryAnalysisRow) {
   forecastRow.value = row
-  clearChartHover()
+  disposeChart()
   testItems.value = []
   testFormVisible.value = false
   forecast.value = null
@@ -230,7 +244,6 @@ async function loadForecast() {
   if (!row) return
   forecastLoading.value = true
   forecastError.value = ''
-  clearChartHover()
   try {
     const days = Number(forecastDays.value) > 0 ? Number(forecastDays.value) : 180
     forecastDays.value = days
@@ -295,231 +308,387 @@ function batchStatusType(status: string): 'success' | 'warning' | 'info' | 'dang
 }
 
 const LAYER_COLORS = ['#2563eb', '#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#f97316', '#14b8a6', '#a855f7', '#ef4444']
-const CHART = { w: 960, h: 340, padL: 56, padR: 20, padT: 26, padB: 40 }
 
-function niceCeil(value: number): number {
-  if (value <= 0) return 10
-  const mag = Math.pow(10, Math.floor(Math.log10(value)))
-  const norm = value / mag
-  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10
-  const raw = nice * mag
-  return raw <= 50 ? Math.ceil(raw / 5) * 5 : raw
-}
+echarts.use([
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  MarkPointComponent,
+  MarkLineComponent,
+  MarkAreaComponent,
+  CanvasRenderer,
+])
 
-const hoverIndex = ref<number | null>(null)
-const hoverLayer = ref<number | null>(null)
-const pinnedLayer = ref<number | null>(null)
-const activeLayer = computed(() => pinnedLayer.value ?? hoverLayer.value)
+const chartEl = ref<HTMLDivElement | null>(null)
+let chartInstance: EChartsType | null = null
+let chartObserver: ResizeObserver | null = null
 
-function clearChartHover() {
-  hoverIndex.value = null
-  hoverLayer.value = null
-  pinnedLayer.value = null
-}
-
-function onLegendEnter(index: number) {
-  pinnedLayer.value = index
-}
-
-function onLegendLeave() {
-  pinnedLayer.value = null
-}
-
-function onChartMove(event: MouseEvent) {
-  const c = forecastChart.value
-  const data = forecast.value
-  if (!c || !data) return
-  const el = event.currentTarget as SVGSVGElement
-  const rect = el.getBoundingClientRect()
-  if (!rect.width || !rect.height) return
-  const scale = Math.min(rect.width / c.w, rect.height / c.h) || 1
-  const offX = (rect.width - c.w * scale) / 2
-  const offY = (rect.height - c.h * scale) / 2
-  const x = (event.clientX - rect.left - offX) / scale
-  const y = (event.clientY - rect.top - offY) / scale
-  if (x < c.padL || x > c.w - c.padR || y < c.padT || y > c.baseY) {
-    hoverIndex.value = null
-    hoverLayer.value = null
-    return
+function disposeChart() {
+  if (chartObserver) {
+    chartObserver.disconnect()
+    chartObserver = null
   }
-  const i = Math.max(0, Math.min(c.n - 1, Math.round((x - c.padL) / (c.plotW / c.maxDays))))
-  hoverIndex.value = i
-  if (pinnedLayer.value !== null) return
-  const point = data.series[i]
-  const value = c.yMax * (1 - (y - c.padT) / c.plotH)
-  let cum = 0
-  let layer: number | null = null
-  for (let j = 0; j < point.remaining.length; j++) {
-    const next = cum + (point.remaining[j] ?? 0)
-    if (next > cum && value <= next && value >= cum) {
-      layer = j
-      break
-    }
-    cum = next
+  if (chartInstance) {
+    if (!chartInstance.isDisposed()) chartInstance.dispose()
+    chartInstance = null
   }
-  hoverLayer.value = layer
 }
 
-function onChartLeave() {
-  hoverIndex.value = null
-  hoverLayer.value = null
+function hexToRgba(hex: string, alpha: number): string {
+  const value = hex.replace('#', '')
+  const r = parseInt(value.slice(0, 2), 16)
+  const g = parseInt(value.slice(2, 4), 16)
+  const b = parseInt(value.slice(4, 6), 16)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-function layerOpacity(index: number): number {
-  const active = activeLayer.value
-  if (active === null) return 0.92
-  return active === index ? 1 : 0.14
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => {
+    if (ch === '&') return '&amp;'
+    if (ch === '<') return '&lt;'
+    if (ch === '>') return '&gt;'
+    if (ch === '"') return '&quot;'
+    return '&#39;'
+  })
 }
 
-const forecastChart = computed(() => {
-  const data = forecast.value
-  if (!data || !data.series || !data.series.length) return null
+/**
+ * 按库存活跃周期裁剪 X 轴：
+ * 起点 = 首个有库存（首批到货）前 7 天，终点 = 最后一个批次归零后 7 天，且不超出后端返回的预测区间。
+ */
+function trimSeries(data: InventoryForecast) {
   const series = data.series
   const n = series.length
-  const maxDays = Math.max(1, n - 1)
-  const batchCount = data.batches.length
-  const maxTotal = series.reduce((m, p) => Math.max(m, p.total), 0)
-  const yMax = niceCeil(Math.max(maxTotal, 10))
-  const plotW = CHART.w - CHART.padL - CHART.padR
-  const plotH = CHART.h - CHART.padT - CHART.padB
-  const xFor = (i: number) => CHART.padL + (plotW * i) / maxDays
-  const yFor = (v: number) => CHART.padT + plotH * (1 - v / yMax)
-  const baseY = yFor(0)
+  if (!n) return null
+  let firstActive = series.findIndex((p) => p.total > 0)
+  if (firstActive < 0) firstActive = 0
+  let lastPositive = n - 1
+  while (lastPositive > 0 && series[lastPositive].total <= 0) lastPositive -= 1
+  const zeroIdx = lastPositive + 1 < n ? lastPositive + 1 : -1
+  const startIdx = Math.max(0, firstActive - 7)
+  const endIdx = zeroIdx >= 0 ? Math.min(n - 1, zeroIdx + 7) : n - 1
+  return {
+    startIdx,
+    endIdx,
+    dates: series.slice(startIdx, endIdx + 1).map((p) => p.date),
+    points: series.slice(startIdx, endIdx + 1),
+  }
+}
 
-  const layers = []
+function buildChartOption(data: InventoryForecast): EChartsOption | null {
+  const trimmed = trimSeries(data)
+  if (!trimmed) return null
+  const { dates, points } = trimmed
+  const batchCount = data.batches.length
+  const totals = points.map((p) => p.total)
+
+  const seriesList: Record<string, unknown>[] = []
+  const legendData: string[] = []
+
   for (let j = 0; j < batchCount; j++) {
-    const top: string[] = []
-    const bottom: string[] = []
-    for (let i = 0; i < n; i++) {
-      let cumTop = 0
-      for (let k = 0; k <= j; k++) cumTop += series[i].remaining[k] ?? 0
-      const cumBottom = cumTop - (series[i].remaining[j] ?? 0)
-      top.push(`${xFor(i).toFixed(1)},${yFor(cumTop).toFixed(1)}`)
-      bottom.unshift(`${xFor(i).toFixed(1)},${yFor(cumBottom).toFixed(1)}`)
-    }
-    layers.push({
-      index: j,
-      name: data.batches[j].name,
-      color: LAYER_COLORS[j % LAYER_COLORS.length],
-      points: [...top, ...bottom].join(' '),
+    const color = LAYER_COLORS[j % LAYER_COLORS.length]
+    const name = data.batches[j].name
+    const values = points.map((p) => p.remaining[j] ?? 0)
+    if (!values.some((v) => v > 0)) continue
+    legendData.push(name)
+    seriesList.push({
+      name,
+      type: 'line',
+      stack: 'total',
+      symbol: 'none',
+      showSymbol: false,
+      smooth: false,
+      connectNulls: false,
+      lineStyle: { width: 0, opacity: 0 },
+      itemStyle: { color },
+      areaStyle: {
+        opacity: 1,
+        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: hexToRgba(color, 0.9) },
+          { offset: 1, color: hexToRgba(color, 0.62) },
+        ]),
+      },
+      emphasis: { focus: 'series', areaStyle: { opacity: 1 } },
+      blur: { areaStyle: { opacity: 0.08 }, itemStyle: { opacity: 0.08 } },
+      z: 2,
+      data: values,
     })
   }
 
-  const totalLine = series.map((p, i) => `${xFor(i).toFixed(1)},${yFor(p.total).toFixed(1)}`).join(' ')
-
-  let stockoutX: number | null = null
-  let stockoutEndX: number | null = null
-  const stockoutIdx = series.findIndex((p) => p.total <= 0)
-  if (stockoutIdx >= 0) {
-    stockoutX = xFor(stockoutIdx)
-    let endIdx = n - 1
-    for (let i = stockoutIdx + 1; i < n; i++) {
-      if (series[i].total > 0) {
-        endIdx = i
-        break
-      }
+  // 总计标签：只标关键波峰（到货/上升点、全局峰值、最后有库存点）与归零点
+  const keyIdx = new Set<number>()
+  if (totals[0] > 0) keyIdx.add(0)
+  for (let i = 1; i < points.length; i++) {
+    if (totals[i] > totals[i - 1]) keyIdx.add(i)
+  }
+  let maxIdx = 0
+  for (let i = 1; i < points.length; i++) {
+    if (totals[i] > totals[maxIdx]) maxIdx = i
+  }
+  if (totals[maxIdx] > 0) keyIdx.add(maxIdx)
+  let lastPos = -1
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (totals[i] > 0) {
+      lastPos = i
+      break
     }
-    stockoutEndX = xFor(endIdx)
+  }
+  if (lastPos >= 0) keyIdx.add(lastPos)
+  const zeroIdx = points.findIndex((p) => p.total <= 0)
+
+  const markPointData: Record<string, unknown>[] = []
+  ;[...keyIdx]
+    .sort((a, b) => a - b)
+    .slice(0, 8)
+    .forEach((i) => {
+      markPointData.push({
+        coord: [dates[i], totals[i]],
+        value: totals[i],
+        symbol: 'circle',
+        symbolSize: 6,
+        itemStyle: { color: '#1f2937', borderColor: '#ffffff', borderWidth: 1.5 },
+        label: {
+          show: true,
+          position: 'top',
+          distance: 4,
+          formatter: `合计${totals[i]}`,
+          color: '#1f2937',
+          fontSize: 11,
+          fontWeight: 600,
+          backgroundColor: 'rgba(255,255,255,0.88)',
+          borderColor: '#e5e7eb',
+          borderWidth: 1,
+          borderRadius: 3,
+          padding: [1, 4],
+        },
+      })
+    })
+  if (zeroIdx >= 0) {
+    markPointData.push({
+      coord: [dates[zeroIdx], 0],
+      value: 0,
+      symbol: 'circle',
+      symbolSize: 6,
+      itemStyle: { color: '#e11d48', borderColor: '#ffffff', borderWidth: 1.5 },
+      label: {
+        show: true,
+        position: 'top',
+        distance: 4,
+        formatter: '断货',
+        color: '#e11d48',
+        fontSize: 11,
+        fontWeight: 700,
+      },
+    })
   }
 
-  const dateIndex = (date: string) => series.findIndex((p) => p.date >= date)
-  const ageLines: { x: number; label: string; date: string }[] = []
+  // 库龄 90 天标记线（弱化）
+  const markLineData: Record<string, unknown>[] = []
+  const dateIndex = (date: string) => dates.findIndex((d) => d >= date)
   data.batches.forEach((b) => {
     if (!b.age90Date || b.remainingAtAge90 === null || b.remainingAtAge90 <= 0) return
     const i = dateIndex(b.age90Date)
-    if (i >= 0 && i < n) ageLines.push({ x: xFor(i), label: `库龄90天`, date: b.age90Date })
+    if (i < 0 || i >= dates.length) return
+    markLineData.push({
+      xAxis: dates[i],
+      lineStyle: { color: '#f59e0b', type: 'dashed', width: 1, opacity: 0.7 },
+      label: {
+        formatter: `库龄90天(${b.age90Date.slice(5)})`,
+        color: '#d97706',
+        fontSize: 10,
+        fontWeight: 600,
+        position: 'insideEndTop',
+      },
+    })
   })
 
-  const dotIdx = new Set<number>()
-  if (series[0].total > 0) dotIdx.add(0)
-  data.batches.forEach((b) => {
-    if (!b.arrivalDate) return
-    const i = dateIndex(b.arrivalDate)
-    if (i >= 0 && i < n && series[i].total > 0) dotIdx.add(i)
-  })
-  const rev = [...series].reverse()
-  const lastPositive = rev.findIndex((p) => p.total > 0)
-  if (lastPositive >= 0) dotIdx.add(n - 1 - lastPositive)
-  const dots = [...dotIdx]
-    .sort((a, b) => a - b)
-    .slice(0, 8)
-    .map((i) => ({ x: xFor(i), y: yFor(series[i].total), text: `合计${series[i].total}` }))
-
-  const yTicks: { y: number; label: string }[] = []
-  const stepCount = 5
-  for (let k = 0; k <= stepCount; k++) {
-    const v = Math.round((yMax * k) / stepCount)
-    yTicks.push({ y: yFor(v), label: String(v) })
-  }
-
-  const xTicks: { x: number; label: string }[] = []
-  const xTickCount = 6
-  for (let k = 0; k <= xTickCount; k++) {
-    const i = Math.round((maxDays * k) / xTickCount)
-    xTicks.push({ x: xFor(i), label: series[i].date.slice(5) })
-  }
-
-  return {
-    w: CHART.w,
-    h: CHART.h,
-    padL: CHART.padL,
-    padR: CHART.padR,
-    padT: CHART.padT,
-    padB: CHART.padB,
-    plotW,
-    plotH,
-    maxDays,
-    n,
-    yMax,
-    xFor,
-    yFor,
-    baseY,
-    layers,
-    totalLine,
-    stockoutX,
-    stockoutEndX,
-    ageLines,
-    dots,
-    yTicks,
-    xTicks,
-  }
-})
-
-const hoverInfo = computed(() => {
-  const c = forecastChart.value
-  const data = forecast.value
-  const i = hoverIndex.value
-  if (!c || !data || i === null || i < 0 || i >= c.n) return null
-  const point = data.series[i]
-  let cum = 0
-  const rows = data.batches.map((b, j) => {
-    const remain = point.remaining[j] ?? 0
-    const bottom = cum
-    cum += remain
-    return {
-      index: j,
-      name: b.name,
-      color: LAYER_COLORS[j % LAYER_COLORS.length],
-      remain,
-      bottom,
-      top: cum,
-      active: activeLayer.value === j,
+  // 无库存 / 断货区间：连续 total <= 0 的日期段，均用浅红底色标识面积
+  const zeroSegments: { start: number; end: number }[] = []
+  {
+    let segStart = -1
+    for (let i = 0; i <= points.length; i++) {
+      const isZero = i < points.length && points[i].total <= 0
+      if (isZero && segStart < 0) segStart = i
+      if (!isZero && segStart >= 0) {
+        zeroSegments.push({ start: segStart, end: i - 1 })
+        segStart = -1
+      }
     }
-  })
-  const x = c.xFor(i)
-  const y = c.yFor(point.total)
-  const style: Record<string, string> = x > c.w * 0.62
-    ? { right: `${(100 - (x / c.w) * 100).toFixed(2)}%`, marginRight: '12px', top: '42px' }
-    : { left: `${((x / c.w) * 100).toFixed(2)}%`, marginLeft: '12px', top: '42px' }
-  return {
-    date: point.date,
-    total: point.total,
-    rows,
-    x,
-    y,
-    style,
   }
+  zeroSegments.forEach((seg) => {
+    if (seg.start <= 0) return
+    markLineData.push({
+      xAxis: dates[seg.start],
+      lineStyle: { color: '#f87171', type: 'dashed', width: 1, opacity: 0.85 },
+      label: { show: false },
+    })
+  })
+
+  const markArea = zeroSegments.length
+    ? {
+        silent: true,
+        itemStyle: { color: 'rgba(254, 226, 226, 0.55)' },
+        data: zeroSegments.map((seg) => {
+          let from = seg.start
+          let to = seg.end
+          if (to === from) {
+            if (from + 1 < dates.length) to = from + 1
+            else from = Math.max(0, from - 1)
+          }
+          return [{ xAxis: dates[from] }, { xAxis: dates[to] }]
+        }),
+      }
+    : undefined
+
+  const markPoint = markPointData.length
+    ? { silent: true, animation: false, data: markPointData }
+    : undefined
+  const markLine = markLineData.length
+    ? { silent: true, symbol: 'none', animation: false, data: markLineData }
+    : undefined
+
+  // 隐藏的合计线，仅作为 markPoint / markLine / markArea 的载体，不绘制粗黑线
+  seriesList.push({
+    name: '__total__',
+    type: 'line',
+    symbol: 'none',
+    showSymbol: false,
+    smooth: false,
+    silent: true,
+    lineStyle: { width: 0, opacity: 0 },
+    itemStyle: { color: '#1f2937' },
+    areaStyle: { opacity: 0 },
+    z: 5,
+    tooltip: { show: false },
+    data: totals,
+    markPoint,
+    markLine,
+    markArea,
+  })
+
+  const tooltipFormatter = (params: unknown) => {
+    const list = Array.isArray(params) ? params : [params]
+    if (!list.length) return ''
+    const first = list[0] as { dataIndex?: number }
+    const idx = Number(first.dataIndex ?? -1)
+    const point = points[idx]
+    if (!point) return ''
+    const rows: string[] = []
+    for (let j = 0; j < batchCount; j++) {
+      const remain = point.remaining[j] ?? 0
+      if (remain <= 0) continue
+      const color = LAYER_COLORS[j % LAYER_COLORS.length]
+      rows.push(
+        `<div style="display:flex;align-items:center;gap:6px;line-height:1.7;">`
+          + `<span style="width:8px;height:8px;border-radius:2px;background:${color};flex:none;"></span>`
+          + `<span style="flex:1;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(data.batches[j].name)}</span>`
+          + `<b style="margin-left:10px;color:#1f2937;">${remain}件</b>`
+          + '</div>',
+      )
+    }
+    if (!rows.length) rows.push('<div style="color:#909399;">当日无在库批次</div>')
+    return `<div style="min-width:180px;">`
+      + `<div style="font-weight:600;color:#1f2937;padding-bottom:5px;margin-bottom:5px;border-bottom:1px solid #eef1f6;">`
+      + `${point.date} · 合计 <b style="color:#2563eb;">${point.total}</b> 件</div>`
+      + rows.join('')
+      + '</div>'
+  }
+
+  return {
+    animation: true,
+    animationDuration: 300,
+    animationDurationUpdate: 200,
+    grid: { left: 54, right: 28, top: 46, bottom: 32, containLabel: false },
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      backgroundColor: 'rgba(255, 255, 255, 0.98)',
+      borderColor: '#dcdfe6',
+      borderWidth: 1,
+      padding: [8, 10],
+      textStyle: { color: '#303133', fontSize: 12 },
+      extraCssText: 'box-shadow:0 4px 14px rgba(15,23,42,0.12);border-radius:6px;',
+      axisPointer: { type: 'line', lineStyle: { color: '#93c5fd', width: 1, type: 'dashed' } },
+      formatter: tooltipFormatter,
+    },
+    legend: {
+      type: 'scroll',
+      orient: 'vertical',
+      right: 14,
+      top: 14,
+      data: legendData,
+      backgroundColor: 'rgba(255, 255, 255, 0.96)',
+      borderColor: '#e4e7ed',
+      borderWidth: 1,
+      borderRadius: 8,
+      padding: [8, 10],
+      itemWidth: 10,
+      itemHeight: 10,
+      itemGap: 8,
+      icon: 'roundRect',
+      textStyle: { fontSize: 11, color: '#303133' },
+      formatter: (name: string) => (name.length > 12 ? `${name.slice(0, 11)}…` : name),
+      pageIconColor: '#2563eb',
+      pageIconInactiveColor: '#c0c4cc',
+      pageTextStyle: { color: '#606266', fontSize: 10 },
+      selectedMode: false,
+      z: 10,
+      shadowBlur: 12,
+      shadowColor: 'rgba(15, 23, 42, 0.12)',
+      shadowOffsetY: 2,
+    },
+    xAxis: {
+      type: 'category',
+      data: dates,
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: '#dcdfe6' } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: '#909399',
+        fontSize: 11,
+        margin: 10,
+        hideOverlap: true,
+        formatter: (value: string) => value.slice(5),
+      },
+    },
+    yAxis: {
+      type: 'value',
+      splitLine: { lineStyle: { color: '#f0f2f5' } },
+      axisLabel: { color: '#909399', fontSize: 11 },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    series: seriesList,
+  } as EChartsOption
+}
+
+function renderChart() {
+  const data = forecast.value
+  const el = chartEl.value
+  if (!forecastVisible.value || !data || !el) return
+  const option = buildChartOption(data)
+  if (!option) return
+  if (!chartInstance || chartInstance.isDisposed()) {
+    chartInstance = echarts.init(el)
+  }
+  chartInstance.setOption(option, true)
+  chartInstance.resize()
+  if (!chartObserver) {
+    chartObserver = new ResizeObserver(() => {
+      if (chartInstance && !chartInstance.isDisposed()) chartInstance.resize()
+    })
+    chartObserver.observe(el)
+  }
+}
+
+watch([forecast, forecastVisible], async () => {
+  if (!forecastVisible.value || !forecast.value) return
+  await nextTick()
+  renderChart()
 })
+
+onBeforeUnmount(disposeChart)
 
 onMounted(loadAnalysis)
 </script>
@@ -794,111 +963,9 @@ onMounted(loadAnalysis)
             />
           </div>
 
-          <div v-if="forecastChart" class="fc-chart-wrap">
+          <div v-if="forecast && forecast.series && forecast.series.length" class="fc-chart-wrap">
             <div class="fc-chart-title">库存(件)</div>
-            <svg
-              :viewBox="`0 0 ${forecastChart.w} ${forecastChart.h}`"
-              class="fc-chart"
-              preserveAspectRatio="xMidYMid meet"
-              @mousemove="onChartMove"
-              @mouseleave="onChartLeave"
-            >
-              <g v-for="tick in forecastChart.yTicks" :key="`y${tick.label}`">
-                <line :x1="forecastChart.padL" :x2="forecastChart.w - forecastChart.padR" :y1="tick.y" :y2="tick.y" class="grid-line" />
-                <text :x="forecastChart.padL - 8" :y="tick.y + 4" class="axis-text" text-anchor="end">{{ tick.label }}</text>
-              </g>
-              <line :x1="forecastChart.padL" :x2="forecastChart.w - forecastChart.padR" :y1="forecastChart.baseY" :y2="forecastChart.baseY" class="axis-line" />
-
-              <rect
-                v-if="forecastChart.stockoutX !== null"
-                :x="forecastChart.stockoutX"
-                :y="forecastChart.padT"
-                :width="Math.max(2, (forecastChart.stockoutEndX ?? forecastChart.w - forecastChart.padR) - forecastChart.stockoutX)"
-                :height="Math.max(0, forecastChart.baseY - forecastChart.padT)"
-                class="stockout-band"
-              />
-
-              <defs>
-                <linearGradient
-                  v-for="layer in forecastChart.layers"
-                  :id="`fc-grad-${layer.index}`"
-                  :key="`grad${layer.index}`"
-                  x1="0"
-                  y1="0"
-                  x2="0"
-                  y2="1"
-                >
-                  <stop offset="0%" :stop-color="layer.color" stop-opacity="1" />
-                  <stop offset="100%" :stop-color="layer.color" stop-opacity="0.72" />
-                </linearGradient>
-              </defs>
-
-              <polygon
-                v-for="layer in forecastChart.layers"
-                :key="layer.name"
-                :points="layer.points"
-                :fill="`url(#fc-grad-${layer.index})`"
-                :opacity="layerOpacity(layer.index)"
-                shape-rendering="geometricPrecision"
-                class="layer-poly"
-              />
-
-              <polyline :points="forecastChart.totalLine" class="total-line" />
-
-              <template v-if="forecastChart.stockoutX !== null">
-                <line :x1="forecastChart.stockoutX" :x2="forecastChart.stockoutX" :y1="forecastChart.padT" :y2="forecastChart.baseY" class="stockout-line" />
-                <text :x="forecastChart.stockoutX + 4" :y="forecastChart.baseY - 8" class="stockout-text">断货</text>
-              </template>
-
-              <g v-for="(line, i) in forecastChart.ageLines" :key="`age${i}`">
-                <line :x1="line.x" :x2="line.x" :y1="forecastChart.padT" :y2="forecastChart.baseY" class="age-line" />
-                <text :x="line.x + 4" :y="forecastChart.padT + 12" class="age-text">{{ line.label }}({{ line.date.slice(5) }})</text>
-              </g>
-
-              <g v-for="(dot, i) in forecastChart.dots" :key="`dot${i}`">
-                <circle :cx="dot.x" :cy="dot.y" r="4" class="dot" />
-                <text :x="dot.x" :y="Math.max(forecastChart.padT + 8, dot.y - 8)" class="dot-text" text-anchor="middle">{{ dot.text }}</text>
-              </g>
-
-              <template v-if="hoverInfo">
-                <line :x1="hoverInfo.x" :x2="hoverInfo.x" :y1="forecastChart.padT" :y2="forecastChart.baseY" class="hover-line" />
-                <circle :cx="hoverInfo.x" :cy="hoverInfo.y" r="5" class="hover-dot" />
-              </template>
-
-              <g v-for="tick in forecastChart.xTicks" :key="`x${tick.label}`">
-                <text :x="tick.x" :y="forecastChart.h - 12" class="axis-text" text-anchor="middle">{{ tick.label }}</text>
-              </g>
-            </svg>
-
-            <div v-if="hoverInfo" class="fc-tooltip" :style="hoverInfo.style">
-              <div class="fc-tooltip-head">{{ hoverInfo.date }} · 合计 <b>{{ hoverInfo.total }}</b> 件</div>
-              <div
-                v-for="row in hoverInfo.rows"
-                :key="`tip${row.index}`"
-                class="fc-tooltip-row"
-                :class="{ active: row.active, dim: activeLayer !== null && !row.active }"
-                @mouseenter="onLegendEnter(row.index)"
-                @mouseleave="onLegendLeave"
-              >
-                <i :style="{ background: row.color }"></i>
-                <span class="fc-tooltip-name">{{ row.name }}</span>
-                <b>{{ row.remain }}件</b>
-              </div>
-            </div>
-
-            <div class="fc-legend">
-              <span
-                v-for="layer in forecastChart.layers"
-                :key="`lg${layer.name}`"
-                class="legend-item"
-                :class="{ active: activeLayer === layer.index, dim: activeLayer !== null && activeLayer !== layer.index }"
-                @mouseenter="onLegendEnter(layer.index)"
-                @mouseleave="onLegendLeave"
-              >
-                <i :style="{ background: layer.color }"></i>{{ layer.name }}
-              </span>
-              <span class="legend-item"><i class="total-swatch"></i>合计</span>
-            </div>
+            <div ref="chartEl" class="fc-chart"></div>
           </div>
 
           <el-table :data="forecast.batches" size="small" border class="batch-table" max-height="260">
@@ -1305,217 +1372,9 @@ onMounted(loadAnalysis)
 
 .fc-chart {
   width: 100%;
-  aspect-ratio: 960 / 340;
-  height: auto;
+  height: 340px;
   display: block;
   cursor: crosshair;
-}
-
-.grid-line {
-  stroke: #eef1f6;
-  stroke-width: 1;
-}
-
-.axis-line {
-  stroke: #c0c4cc;
-  stroke-width: 1;
-}
-
-.axis-text {
-  font-size: 11px;
-  fill: #606266;
-}
-
-.layer-poly {
-  stroke: none;
-  stroke-linejoin: round;
-}
-
-.total-line {
-  fill: none;
-  stroke: #111827;
-  stroke-width: 1.8;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-  shape-rendering: geometricPrecision;
-  pointer-events: none;
-}
-
-.stockout-band {
-  fill: #fde4e4;
-  opacity: 0.75;
-  pointer-events: none;
-}
-
-.stockout-line {
-  stroke: #f5222d;
-  stroke-width: 2;
-  stroke-dasharray: 6 4;
-  pointer-events: none;
-}
-
-.stockout-text {
-  font-size: 13px;
-  fill: #e11d48;
-  font-weight: 700;
-  pointer-events: none;
-}
-
-.age-line {
-  stroke: #f59e0b;
-  stroke-width: 1.6;
-  stroke-dasharray: 5 3;
-  pointer-events: none;
-}
-
-.age-text {
-  font-size: 11px;
-  fill: #d97706;
-  font-weight: 600;
-  pointer-events: none;
-}
-
-.dot {
-  fill: #1f2733;
-  stroke: #ffffff;
-  stroke-width: 1.6;
-  pointer-events: none;
-}
-
-.dot-text {
-  font-size: 10px;
-  fill: #303133;
-  font-weight: 600;
-  pointer-events: none;
-}
-
-.hover-line {
-  stroke: #2563eb;
-  stroke-width: 1.2;
-  stroke-dasharray: 3 3;
-  pointer-events: none;
-}
-
-.hover-dot {
-  fill: #2563eb;
-  stroke: #ffffff;
-  stroke-width: 2;
-  pointer-events: none;
-}
-
-.fc-tooltip {
-  position: absolute;
-  z-index: 5;
-  min-width: 196px;
-  max-width: 280px;
-  background: rgba(255, 255, 255, 0.97);
-  border: 1px solid #dcdfe6;
-  border-radius: 6px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
-  padding: 8px 10px;
-  font-size: 12px;
-  color: #303133;
-  pointer-events: auto;
-}
-
-.fc-tooltip-head {
-  font-weight: 600;
-  color: #1f2733;
-  padding-bottom: 5px;
-  margin-bottom: 5px;
-  border-bottom: 1px solid #eef1f6;
-}
-
-.fc-tooltip-head b {
-  color: #2563eb;
-}
-
-.fc-tooltip-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  line-height: 1.6;
-  cursor: default;
-}
-
-.fc-tooltip-row i {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  flex: none;
-}
-
-.fc-tooltip-name {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.fc-tooltip-row b {
-  font-weight: 600;
-  color: #1f2733;
-}
-
-.fc-tooltip-row.active {
-  background: #eef4ff;
-}
-
-.fc-tooltip-row.active .fc-tooltip-name {
-  font-weight: 700;
-  color: #1f2733;
-}
-
-.fc-tooltip-row.dim {
-  opacity: 0.35;
-}
-
-.fc-legend {
-  display: flex;
-  align-items: center;
-  gap: 8px 14px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-  font-size: 12px;
-  color: #303133;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  cursor: default;
-  transition: opacity 0.15s ease, background 0.15s ease;
-}
-
-.legend-item i {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  display: inline-block;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06) inset;
-}
-
-.legend-item.active {
-  background: #eef4ff;
-  color: #1f2733;
-  font-weight: 700;
-}
-
-.legend-item.dim {
-  opacity: 0.35;
-}
-
-.total-swatch {
-  background: #111827;
-  height: 2px !important;
-  border-radius: 0 !important;
-  width: 16px !important;
-  box-shadow: none !important;
 }
 
 .fc-test-form {
