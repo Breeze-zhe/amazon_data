@@ -63,8 +63,9 @@ public class InventoryDataController {
     @GetMapping("/analysis/forecast")
     public Result<InventoryForecast> forecast(@RequestParam(name = "seller_sku_site") String sellerSkuSite,
                                               @RequestParam(name = "monthly_sales", required = false) Integer monthlySales,
-                                              @RequestParam(name = "days", required = false) Integer days) {
-        return Result.ok(analysisService.forecast(sellerSkuSite, monthlySales, days));
+                                              @RequestParam(name = "days", required = false) Integer days,
+                                              @RequestParam(name = "tests", required = false) String tests) {
+        return Result.ok(analysisService.forecast(sellerSkuSite, monthlySales, days, tests));
     }
 
     @Operation(summary = "忽略 / 取消忽略 SKU")

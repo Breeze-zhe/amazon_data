@@ -49,6 +49,8 @@ export interface InventoryForecastQuery {
   seller_sku_site: string
   monthly_sales?: number
   days?: number
+  /** 测试货件 JSON（仅本次弹窗会话内生效，不落库） */
+  tests?: string
 }
 
 export const fetchInventoryForecast = (params: InventoryForecastQuery) =>

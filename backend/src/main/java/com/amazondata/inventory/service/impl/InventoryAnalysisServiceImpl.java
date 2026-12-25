@@ -8,6 +8,8 @@ import com.amazondata.inventory.dto.InventoryAnalysis;
 import com.amazondata.inventory.dto.InventoryForecast;
 import com.amazondata.inventory.mapper.InventoryDataMapper;
 import com.amazondata.inventory.service.InventoryAnalysisService;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -50,6 +52,7 @@ import java.util.TreeMap;
 public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
 
     private static final DateTimeFormatter MD = DateTimeFormatter.ofPattern("MM/dd");
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final int ORDER_WEEKDAY = 3; // 周三
     private static final int SHIP_DAYS = 8;     // 下单后 8 天发出
     private static final int SAFETY_DAYS = 90;  // 库龄 90 天安全垫
@@ -310,7 +313,7 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
     }
 
     @Override
-    public InventoryForecast forecast(String sellerSkuSite, Integer monthlySales, Integer days) {
+    public InventoryForecast forecast(String sellerSkuSite, Integer monthlySales, Integer days, String testsJson) {
         if (sellerSkuSite == null || sellerSkuSite.isBlank()) {
             throw BizException.badRequest("seller_sku_site 不能为空");
         }
@@ -484,6 +487,46 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
             }
         }
 
+        // 测试货件（仅本次弹窗会话内临时生效，不落库）：按到货日参与后续 FIFO 消耗模拟
+        if (testsJson != null && !testsJson.isBlank()) {
+            try {
+                List<Map<String, Object>> tests = JSON.readValue(testsJson, new TypeReference<List<Map<String, Object>>>() { });
+                int testIndex = 0;
+                for (Map<String, Object> item : tests) {
+                    int idx = testIndex++;
+                    if (item == null) {
+                        continue;
+                    }
+                    int qty = (int) longValue(item.get("quantity"));
+                    if (qty <= 0) {
+                        continue;
+                    }
+                    LocalDate shipDate = parseDate(item.get("shipDate"));
+                    String mode = RowValues.text(item.get("transportMode"));
+                    if (mode.isEmpty()) {
+                        mode = "海运";
+                    }
+                    Integer transit = item.get("transitDays") == null ? null : intOrNull(decimal(item.get("transitDays")));
+                    LocalDate arrival = parseDate(item.get("arrivalDate"));
+                    if (arrival == null) {
+                        if (shipDate != null && transit != null) {
+                            arrival = shipDate.plusDays(transit);
+                        } else if (transit != null) {
+                            arrival = today.plusDays(transit);
+                        } else {
+                            arrival = today;
+                        }
+                    }
+                    Batch testBatch = newBatch("测试货件（" + qty + "件）", qty, shipDate, mode, transit, arrival,
+                            "在途", "测试货件");
+                    testBatch.testIndex = idx;
+                    batches.add(testBatch);
+                }
+            } catch (Exception ignored) {
+                // 测试货件参数格式异常时忽略，不影响正常预测
+            }
+        }
+
         // 按到货日先后 FIFO 模拟逐日消耗
         batches.sort(Comparator.comparing((Batch batch) -> batch.arrivalDate)
                 .thenComparing(batch -> batch.status.equals("在库") ? 0 : 1)
@@ -582,6 +625,7 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
             row.put("daysAfterArrival", batch.daysAfterArrival);
             row.put("status", batch.status);
             row.put("source", batch.source);
+            row.put("testIndex", batch.testIndex);
             row.put("age90Date", batch.age90Date.toString());
             row.put("remainingAtAge90", batch.remainingAtAge90);
             batchRows.add(row);
@@ -779,6 +823,7 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
         private Integer daysAfterArrival;
         private LocalDate age90Date;
         private Integer remainingAtAge90;
+        private Integer testIndex;
     }
 
     private String key(String a, String b) {

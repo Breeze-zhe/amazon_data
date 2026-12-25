@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchInventoryAnalysis, fetchInventoryForecast, setInventoryIgnore } from '@/api/inventory'
 import { useAuthStore } from '@/stores/auth'
-import type { InventoryAnalysis, InventoryAnalysisRow, InventoryForecast } from '@/types/business'
+import type { InventoryAnalysis, InventoryAnalysisRow, InventoryForecast, InventoryForecastBatch } from '@/types/business'
 
 const auth = useAuthStore()
 const canWrite = auth.can('business:write')
@@ -32,6 +32,113 @@ const forecastLoading = ref(false)
 const forecastError = ref('')
 const forecastMonthly = ref<number | undefined>(undefined)
 const forecastDays = ref(180)
+
+interface TestBatchItem {
+  quantity: number
+  shipDate: string
+  transportMode: string
+  transitDays?: number
+  arrivalDate?: string
+}
+
+const testItems = ref<TestBatchItem[]>([])
+const testFormVisible = ref(false)
+const testForm = ref<TestBatchItem>({ quantity: 50, shipDate: '', transportMode: '海运', transitDays: undefined, arrivalDate: '' })
+
+function todayIso(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function openTestForm() {
+  const t = forecast.value?.transit_days
+  testForm.value = {
+    quantity: 50,
+    shipDate: todayIso(),
+    transportMode: '海运',
+    transitDays: t?.sea === null || t?.sea === undefined ? undefined : t.sea,
+    arrivalDate: '',
+  }
+  testFormVisible.value = true
+}
+
+function onTestModeChange(mode: string) {
+  const t = forecast.value?.transit_days
+  const value = mode === '空运' ? t?.air : t?.sea
+  testForm.value.transitDays = value === null || value === undefined ? undefined : value
+}
+
+function cancelTestForm() {
+  testFormVisible.value = false
+}
+
+/** 关闭弹窗后清空测试货件（仅当次窗口模拟，不保存） */
+function clearTestState() {
+  testItems.value = []
+  testFormVisible.value = false
+}
+
+function confirmTestForm() {
+  const form = testForm.value
+  if (!form.quantity || Number(form.quantity) <= 0) {
+    ElMessage.warning('请输入大于 0 的数量')
+    return
+  }
+  if (!form.shipDate) {
+    ElMessage.warning('请选择发运日')
+    return
+  }
+  testItems.value.push({
+    quantity: Math.floor(Number(form.quantity)),
+    shipDate: form.shipDate,
+    transportMode: form.transportMode,
+    transitDays: form.transitDays,
+    arrivalDate: form.arrivalDate || undefined,
+  })
+  testFormVisible.value = false
+  loadForecast()
+}
+
+function buildTestsParam(): string | undefined {
+  if (!testItems.value.length) return undefined
+  return JSON.stringify(testItems.value.map((item) => ({
+    quantity: item.quantity,
+    shipDate: item.shipDate,
+    transportMode: item.transportMode,
+    transitDays: item.transitDays ?? null,
+    arrivalDate: item.arrivalDate || null,
+  })))
+}
+
+function editTestQty(row: InventoryForecastBatch) {
+  const index = row.testIndex
+  if (index === null || index === undefined) return
+  const item = testItems.value[index]
+  if (!item) return
+  ElMessageBox.prompt('请输入新的数量', '修改测试货件数量', {
+    inputValue: String(item.quantity),
+    inputPattern: /^\d+$/,
+    inputErrorMessage: '请输入正整数',
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+  }).then(({ value }) => {
+    const qty = Number(value)
+    if (!qty || qty <= 0) {
+      ElMessage.warning('请输入大于 0 的数量')
+      return
+    }
+    item.quantity = Math.floor(qty)
+    loadForecast()
+  }).catch(() => {})
+}
+
+function removeTestBatch(row: InventoryForecastBatch) {
+  const index = row.testIndex
+  if (index === null || index === undefined) return
+  testItems.value.splice(index, 1)
+  loadForecast()
+}
 
 const cards = computed(() => [
   { label: '总库存', value: summary.value.total_inventory, hint: '最近一次导入的总库存合计' },
@@ -108,6 +215,8 @@ async function handleIgnore(row: InventoryAnalysisRow, ignored: boolean) {
 function openForecast(row: InventoryAnalysisRow) {
   forecastRow.value = row
   clearChartHover()
+  testItems.value = []
+  testFormVisible.value = false
   forecast.value = null
   forecastError.value = ''
   forecastMonthly.value = undefined
@@ -132,6 +241,7 @@ async function loadForecast() {
       seller_sku_site: row.sellerSkuSite,
       monthly_sales: monthly && monthly > 0 ? monthly : undefined,
       days,
+      tests: buildTestsParam(),
     })
     forecast.value = result
     if (result.summary.monthlySalesManual) {
@@ -591,6 +701,7 @@ onMounted(loadAnalysis)
       top="4vh"
       class="forecast-dialog"
       destroy-on-close
+      @closed="clearTestState"
     >
       <div v-loading="forecastLoading" class="forecast-body">
         <el-alert v-if="forecastError" :title="`加载失败：${forecastError}`" type="error" show-icon :closable="false" />
@@ -652,7 +763,23 @@ onMounted(loadAnalysis)
             <span class="fc-ctrl-unit">天</span>
             <el-button size="small" type="primary" @click="recalc">重新测算</el-button>
             <el-button size="small" @click="resetMonthly">恢复默认月销</el-button>
+            <el-button size="small" type="primary" plain @click="openTestForm">＋ 新增测试货件</el-button>
             <span class="fc-daily-hint">日均销 {{ Number(forecast.summary.dailySales).toFixed(2) }} 件／天</span>
+          </div>
+
+          <div v-if="testFormVisible" class="fc-test-form">
+            <span class="fc-test-hint">测试货件：仅本次窗口内显示，关闭后消失</span>
+            <el-input-number v-model="testForm.quantity" :min="1" :step="10" :controls="false" size="small" class="test-qty" />
+            <el-date-picker v-model="testForm.shipDate" type="date" value-format="YYYY-MM-DD" size="small" class="test-date" placeholder="发运日" />
+            <el-select v-model="testForm.transportMode" size="small" class="test-mode" @change="onTestModeChange">
+              <el-option label="海运" value="海运" />
+              <el-option label="空运" value="空运" />
+            </el-select>
+            <el-input-number v-model="testForm.transitDays" :min="0" :step="1" :controls="false" size="small" class="test-days" />
+            <span class="fc-ctrl-unit">天</span>
+            <el-date-picker v-model="testForm.arrivalDate" type="date" value-format="YYYY-MM-DD" size="small" class="test-date" placeholder="到货日(可选)" />
+            <el-button size="small" type="primary" @click="confirmTestForm">添加</el-button>
+            <el-button size="small" @click="cancelTestForm">取消</el-button>
           </div>
 
           <div class="fc-alerts">
@@ -803,6 +930,15 @@ onMounted(loadAnalysis)
             <el-table-column label="状态" width="88">
               <template #default="{ row }">
                 <el-tag size="small" :type="batchStatusType(row.status)" effect="light">{{ row.status }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="130" fixed="right">
+              <template #default="{ row }">
+                <template v-if="row.source === '测试货件'">
+                  <el-button link type="primary" size="small" @click="editTestQty(row)">改数量</el-button>
+                  <el-button link type="danger" size="small" @click="removeTestBatch(row)">删除</el-button>
+                </template>
+                <span v-else class="cell-empty">—</span>
               </template>
             </el-table-column>
           </el-table>
@@ -1380,6 +1516,40 @@ onMounted(loadAnalysis)
   border-radius: 0 !important;
   width: 16px !important;
   box-shadow: none !important;
+}
+
+.fc-test-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: 1px dashed #93c5fd;
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: #f5f9ff;
+}
+
+.fc-test-hint {
+  font-size: 12px;
+  color: #2563eb;
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.test-qty {
+  width: 84px;
+}
+
+.test-days {
+  width: 70px;
+}
+
+.test-date {
+  width: 138px !important;
+}
+
+.test-mode {
+  width: 88px;
 }
 
 .batch-table {

@@ -639,6 +639,7 @@ export interface InventoryForecastBatch {
   source: string
   age90Date: string
   remainingAtAge90: number | null
+  testIndex?: number | null
 }
 
 export interface InventoryForecastPoint {

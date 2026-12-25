@@ -26,6 +26,8 @@ public interface InventoryAnalysisService {
      * @param sellerSkuSite SKU 唯一键
      * @param monthlySales  月销使用值（为空则默认取近 30 天销量）
      * @param days          预测天数（默认 180）
+     * @param testsJson     测试货件 JSON 数组（可选，仅本次预测临时生效，不落库）：
+     *                      [{quantity, shipDate, transportMode, transitDays, arrivalDate}]
      */
-    InventoryForecast forecast(String sellerSkuSite, Integer monthlySales, Integer days);
+    InventoryForecast forecast(String sellerSkuSite, Integer monthlySales, Integer days, String testsJson);
 }
