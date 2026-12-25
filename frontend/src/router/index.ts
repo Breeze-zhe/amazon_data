@@ -79,12 +79,6 @@ const router = createRouter({
       meta: { title: '库存分析' },
     },
     {
-      path: '/inventory-overview',
-      name: 'inventory-overview',
-      component: () => import('@/views/InventoryOverviewView.vue'),
-      meta: { title: '基础概览' },
-    },
-    {
       path: '/ad-monitor',
       name: 'ad-monitor',
       component: () => import('@/views/AdMonitorView.vue'),

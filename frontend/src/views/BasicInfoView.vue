@@ -575,7 +575,7 @@ onMounted(async () => {
                 :controls="false"
                 placeholder="请输入价格"
                 class="full"
-                @update:model-value="(value) => onPriceInput(field.key, value)"
+                @update:model-value="(value: number | undefined) => onPriceInput(field.key, value)"
               />
               <el-input
                 v-else-if="field.type === 'textarea'"

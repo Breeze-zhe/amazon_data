@@ -3,10 +3,17 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchOperations } from '@/api/basic'
+import { fetchInventoryKpiByOperation, fetchInventoryKpiByRegion } from '@/api/inventory'
 import { fetchOrderOverview, fetchOrderPareto, fetchWeekRatioProducts, fetchWeekRatioSummary } from '@/api/order'
-import type { OrderOverview, OrderPareto, WeekRatioSummary, WeekRatioTable } from '@/types/business'
+import type { InventoryKpi, InventoryKpiRow, OrderOverview, OrderPareto, WeekRatioSummary, WeekRatioTable } from '@/types/business'
 import { getParetoCache, paretoCacheKey, setParetoCache } from '@/utils/paretoCache'
 import { clearWeekRatioCache, getWeekRatioCache, setWeekRatioCache, weekRatioCacheKey } from '@/utils/weekRatioCache'
+import {
+  clearInventoryKpiCache,
+  getInventoryKpiCache,
+  inventoryKpiCacheKey,
+  setInventoryKpiCache,
+} from '@/utils/inventoryKpiCache'
 
 interface Card {
   key: string
@@ -217,6 +224,106 @@ async function handleWeekRefresh() {
   await Promise.all([loadWeekSummary(true), loadWeekTables(true)])
 }
 
+// ----------------------------- 库存冗余（运营维度 / 区域维度核心库存 KPI） -----------------------------
+type KpiKind = 'by-operation' | 'by-region'
+interface KpiTableRow extends InventoryKpiRow {
+  isTotal?: boolean
+}
+
+const operationOptions = ref<string[]>([])
+const operationFilter = ref('')
+const regionFilter = ref('')
+const operationKpi = ref<InventoryKpi | null>(null)
+const regionKpi = ref<InventoryKpi | null>(null)
+const operationKpiLoading = ref(false)
+const regionKpiLoading = ref(false)
+const kpiError = ref('')
+
+const operationKpiRows = computed<KpiTableRow[]>(() => withTotal(operationKpi.value))
+const regionKpiRows = computed<KpiTableRow[]>(() => withTotal(regionKpi.value))
+
+function withTotal(kpi: InventoryKpi | null): KpiTableRow[] {
+  if (!kpi) return []
+  const rows: KpiTableRow[] = [...(kpi.rows ?? [])]
+  if (kpi.total) rows.push({ ...kpi.total, isTotal: true })
+  return rows
+}
+
+function kpiRowClassName({ row }: { row: KpiTableRow }) {
+  return row.isTotal ? 'kpi-total-row' : ''
+}
+
+function kpiInt(value: unknown) {
+  const num = Number(value ?? 0)
+  return Number.isFinite(num) ? Math.round(num).toLocaleString('en-US') : '0'
+}
+
+function kpiAmount(value: unknown) {
+  const num = Number(value ?? 0)
+  return Number.isFinite(num)
+    ? num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '0.00'
+}
+
+function kpiRatio(value: unknown) {
+  const num = Number(value ?? 0)
+  return Number.isFinite(num) ? `${num.toFixed(2)}%` : '0.00%'
+}
+
+/** 异步加载库存 KPI：命中客户端缓存直接展示，否则请求后端（后端同样缓存）并写入缓存 */
+async function loadInventoryKpi(kind: KpiKind, operation: string, force = false) {
+  const key = inventoryKpiCacheKey(kind, operation)
+  const target = kind === 'by-operation' ? operationKpi : regionKpi
+  const loadingRef = kind === 'by-operation' ? operationKpiLoading : regionKpiLoading
+
+  if (!force) {
+    const cached = getInventoryKpiCache<InventoryKpi>(key)
+    if (cached) {
+      target.value = cached
+      kpiError.value = ''
+      return
+    }
+  }
+  loadingRef.value = true
+  try {
+    const result = kind === 'by-operation'
+      ? await fetchInventoryKpiByOperation(operation)
+      : await fetchInventoryKpiByRegion(operation)
+    setInventoryKpiCache(key, result)
+    const current = kind === 'by-operation' ? operationFilter.value : regionFilter.value
+    if (current === operation) {
+      target.value = result
+    }
+    kpiError.value = ''
+  } catch (error) {
+    kpiError.value = (error as Error).message
+  } finally {
+    loadingRef.value = false
+  }
+}
+
+function changeOperationFilter() {
+  void loadInventoryKpi('by-operation', operationFilter.value || '')
+}
+
+function changeRegionFilter() {
+  void loadInventoryKpi('by-region', regionFilter.value || '')
+}
+
+async function handleInventoryKpiRefresh() {
+  clearInventoryKpiCache()
+  await Promise.all([
+    loadInventoryKpi('by-operation', operationFilter.value || '', true),
+    loadInventoryKpi('by-region', regionFilter.value || '', true),
+  ])
+}
+
+async function loadInventoryKpiAll(force = false) {
+  // 与产品帕累托、周度环比一致：异步加载，不阻塞概览主体展示
+  void loadInventoryKpi('by-operation', operationFilter.value || '', force)
+  void loadInventoryKpi('by-region', regionFilter.value || '', force)
+}
+
 const summary = reactive<Record<string, number>>({})
 
 const sections = reactive<Section[]>([
@@ -269,6 +376,8 @@ async function loadOverview(forcePareto = false) {
     void loadPareto(forcePareto)
     // 周度环比同样异步加载：四卡片实时查询，两张前十表读 amz_task_week_* 结果表
     void loadWeekRatio(forcePareto)
+    // 库存冗余（运营/区域维度核心库存 KPI）异步加载，命中缓存直接展示
+    void loadInventoryKpiAll(forcePareto)
   } catch (error) {
     errorMessage.value = (error as Error).message
     ElMessage.error(`数据概览加载失败：${(error as Error).message}`)
@@ -471,8 +580,12 @@ const yesterdayText = computed(() => {
 
 onMounted(() => {
   loadOverview()
-  // 预热运营下拉选项，避免进入基本信息页时再等待
-  fetchOperations().catch(() => undefined)
+  // 预热运营下拉选项：库存冗余两张表的运营筛选也用这份列表（后端按权限已过滤）
+  fetchOperations()
+    .then((res) => {
+      operationOptions.value = res?.operations ?? []
+    })
+    .catch(() => undefined)
 })
 </script>
 
@@ -866,6 +979,136 @@ onMounted(() => {
       </p>
     </section>
 
+    <section class="section inventory-kpi-section">
+      <div class="section-heading kpi-head">
+        <h2>库存冗余</h2>
+        <span class="section-meta">
+          最近一次库存快照<template v-if="operationKpi?.import_date">（{{ operationKpi.import_date }}）</template>
+          · 库龄90以上数量 / 冗余库存数量 × 采购成本，占比 ÷ 在库库存金额
+        </span>
+        <el-button
+          class="section-refresh"
+          size="small"
+          type="primary"
+          plain
+          :loading="operationKpiLoading || regionKpiLoading"
+          @click="handleInventoryKpiRefresh"
+        >
+          重新计算
+        </el-button>
+      </div>
+
+      <el-alert
+        v-if="kpiError"
+        :title="`库存冗余加载失败：${kpiError}`"
+        type="error"
+        show-icon
+        :closable="false"
+      />
+
+      <div class="kpi-block">
+        <div class="kpi-block-head">
+          <span class="kpi-block-title">运营维度核心库存KPI</span>
+          <el-select
+            v-model="operationFilter"
+            size="small"
+            class="kpi-select"
+            placeholder="运营人员"
+            clearable
+            @change="changeOperationFilter"
+          >
+            <el-option v-for="name in operationOptions" :key="name" :label="name" :value="name" />
+          </el-select>
+          <span class="section-meta">
+            {{ operationKpi?.rows?.length ? `共 ${operationKpi.rows.length} 个运营` : '暂无库存数据' }}
+          </span>
+        </div>
+        <el-table
+          v-loading="operationKpiLoading"
+          :data="operationKpiRows"
+          size="small"
+          border
+          class="kpi-table"
+          :row-class-name="kpiRowClassName"
+          empty-text="暂无库存数据，请先在「库存列表」导入库存文件"
+        >
+          <el-table-column prop="name" label="运营人员" min-width="110" fixed="left" />
+          <el-table-column prop="qty90" label="库龄90以上数量" min-width="120" align="right">
+            <template #default="{ row }">{{ kpiInt(row.qty90) }}</template>
+          </el-table-column>
+          <el-table-column prop="amount90" label="库龄90+库存金额" min-width="130" align="right">
+            <template #default="{ row }">{{ kpiAmount(row.amount90) }}</template>
+          </el-table-column>
+          <el-table-column prop="ratio90" label="库龄90+金额占比" min-width="130" align="right">
+            <template #default="{ row }">{{ kpiRatio(row.ratio90) }}</template>
+          </el-table-column>
+          <el-table-column prop="redundant_qty" label="冗余库存数量" min-width="116" align="right">
+            <template #default="{ row }">{{ kpiInt(row.redundant_qty) }}</template>
+          </el-table-column>
+          <el-table-column prop="redundant_amount" label="冗余库存金额" min-width="126" align="right">
+            <template #default="{ row }">{{ kpiAmount(row.redundant_amount) }}</template>
+          </el-table-column>
+          <el-table-column prop="redundant_ratio" label="冗余金额占比" min-width="116" align="right">
+            <template #default="{ row }">{{ kpiRatio(row.redundant_ratio) }}</template>
+          </el-table-column>
+          <el-table-column prop="in_stock_amount" label="在库库存金额" min-width="130" align="right">
+            <template #default="{ row }">{{ kpiAmount(row.in_stock_amount) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div class="kpi-block">
+        <div class="kpi-block-head">
+          <span class="kpi-block-title">区域维度核心库存KPI</span>
+          <el-select
+            v-model="regionFilter"
+            size="small"
+            class="kpi-select"
+            placeholder="运营人员"
+            clearable
+            @change="changeRegionFilter"
+          >
+            <el-option v-for="name in operationOptions" :key="name" :label="name" :value="name" />
+          </el-select>
+          <span class="section-meta">
+            {{ regionKpi?.rows?.length ? `共 ${regionKpi.rows.length} 个区域` : '暂无库存数据' }}
+          </span>
+        </div>
+        <el-table
+          v-loading="regionKpiLoading"
+          :data="regionKpiRows"
+          size="small"
+          border
+          class="kpi-table"
+          :row-class-name="kpiRowClassName"
+          empty-text="暂无库存数据，请先在「库存列表」导入库存文件"
+        >
+          <el-table-column prop="name" label="区域" min-width="104" fixed="left" />
+          <el-table-column prop="qty90" label="库龄90以上数量" min-width="120" align="right">
+            <template #default="{ row }">{{ kpiInt(row.qty90) }}</template>
+          </el-table-column>
+          <el-table-column prop="amount90" label="库龄90+库存金额" min-width="130" align="right">
+            <template #default="{ row }">{{ kpiAmount(row.amount90) }}</template>
+          </el-table-column>
+          <el-table-column prop="ratio90" label="库龄90+金额占比" min-width="130" align="right">
+            <template #default="{ row }">{{ kpiRatio(row.ratio90) }}</template>
+          </el-table-column>
+          <el-table-column prop="redundant_qty" label="冗余库存数量" min-width="116" align="right">
+            <template #default="{ row }">{{ kpiInt(row.redundant_qty) }}</template>
+          </el-table-column>
+          <el-table-column prop="redundant_amount" label="冗余库存金额" min-width="126" align="right">
+            <template #default="{ row }">{{ kpiAmount(row.redundant_amount) }}</template>
+          </el-table-column>
+          <el-table-column prop="redundant_ratio" label="冗余金额占比" min-width="116" align="right">
+            <template #default="{ row }">{{ kpiRatio(row.redundant_ratio) }}</template>
+          </el-table-column>
+          <el-table-column prop="in_stock_amount" label="在库库存金额" min-width="130" align="right">
+            <template #default="{ row }">{{ kpiAmount(row.in_stock_amount) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </section>
+
     <div v-if="loaded && !loading" class="footnote">数据来自订单表汇总字段。</div>
   </div>
 </template>
@@ -1208,5 +1451,45 @@ onMounted(() => {
   .week-tables {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ----------------------------- 库存冗余（核心库存 KPI） ----------------------------- */
+.kpi-head {
+  margin-bottom: 10px;
+}
+
+.section-refresh {
+  margin-left: auto;
+}
+
+.kpi-block + .kpi-block {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed #ebeef5;
+}
+
+.kpi-block-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.kpi-block-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.kpi-select {
+  width: 140px;
+}
+
+.kpi-table :deep(.kpi-total-row) {
+  font-weight: 600;
+}
+
+.kpi-table :deep(.kpi-total-row td.el-table__cell) {
+  background: #f7f9fc;
 }
 </style>
