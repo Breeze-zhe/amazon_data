@@ -465,7 +465,7 @@ onMounted(loadAnalysis)
       </div>
     </div>
 
-    <el-table :data="rows" size="small" border class="analysis-table" header-cell-class-name="analysis-th">
+    <el-table :data="rows" size="small" border class="analysis-table" header-cell-class-name="analysis-th" empty-text=" ">
       <el-table-column label="紧急度" width="170" fixed="left">
         <template #default="{ row }">
           <div class="urgency-cell">

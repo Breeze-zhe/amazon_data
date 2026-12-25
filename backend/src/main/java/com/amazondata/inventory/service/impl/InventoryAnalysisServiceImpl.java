@@ -271,7 +271,8 @@ public class InventoryAnalysisServiceImpl implements InventoryAnalysisService {
             }
             @SuppressWarnings("unchecked")
             List<String> rowTags = (List<String>) row.get("tags");
-            if (!selectedCategory.isEmpty() && !rowTags.contains(selectedCategory)) {
+            // 已忽略视图展示全部被忽略的 SKU，不受当前分类筛选限制
+            if (!ignored && !selectedCategory.isEmpty() && !rowTags.contains(selectedCategory)) {
                 continue;
             }
             if (!keyword.isEmpty()) {
