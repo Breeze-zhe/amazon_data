@@ -86,7 +86,7 @@ public interface OrderMapper {
     List<String> selectKnownAsinCountries();
 
     /** ASIN → 中文国家名（多行，同 ASIN 多国家时优先取启用中的），用于补齐订单 Excel 中未填国家的行。 */
-    List<Map<String, Object>> selectAsinCountries();
+    List<Map<String, Object>> selectCountryLetters();
 
     int deleteScope(@Param("account") String account, @Param("orderDay") LocalDate orderDay);
 

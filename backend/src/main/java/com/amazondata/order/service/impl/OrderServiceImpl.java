@@ -360,8 +360,8 @@ public class OrderServiceImpl implements OrderService {
             throw BizException.badRequest("请选择 .xlsx 订单文件");
         }
         try (Workbook workbook = ExcelSupport.open(file.getInputStream())) {
-            // 预占订单（订单状态为「下载」）不填国家，按 ASIN 反查产品主表补齐
-            List<Map<String, Object>> records = parser.parse(workbook, asinCountryLookup());
+            // 国家按账号末位字母确定（映射来自基本信息表 country → country_name），再按 ASIN + 国家关联订单
+            List<Map<String, Object>> records = parser.parse(workbook, countryByLetterLookup());
             // 逐条入库：不做分组聚合，保留每条订单的原始状态与数量，查询时再按 ASIN+日期汇总
             OrderImportResult result = new OrderImportResult(replaceOrders(records));
             // 订单更新后清空产品帕累托缓存，下次请求重新计算再缓存
@@ -380,14 +380,14 @@ public class OrderServiceImpl implements OrderService {
         }
     }
 
-    /** ASIN → 中文国家名；同一 ASIN 出现多次时保留首条（SQL 已按启用优先排序）。 */
-    private Map<String, String> asinCountryLookup() {
+    /** 账号末位字母 → 中文国家名，映射来自基本信息表的 country / country_name 列。 */
+    private Map<String, String> countryByLetterLookup() {
         Map<String, String> lookup = new LinkedHashMap<>();
-        for (Map<String, Object> record : mapper.selectAsinCountries()) {
-            String asin = RowValues.text(record.get("asin")).toUpperCase();
+        for (Map<String, Object> record : mapper.selectCountryLetters()) {
+            String letter = RowValues.text(record.get("country")).trim().toUpperCase(Locale.ROOT);
             String country = RowValues.text(record.get("country_name"));
-            if (!asin.isEmpty() && !country.isEmpty()) {
-                lookup.putIfAbsent(asin, country);
+            if (letter.length() == 1 && !country.isEmpty()) {
+                lookup.putIfAbsent(letter, country);
             }
         }
         return lookup;

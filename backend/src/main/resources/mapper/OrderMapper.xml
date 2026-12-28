@@ -170,13 +170,14 @@
         SELECT DISTINCT `asin_country` FROM `amazon_data` WHERE `asin_country` IS NOT NULL
     </select>
 
-    <!-- ASIN → 中文国家名（一个 ASIN 只保留一条，优先启用中的记录），用于补齐 Excel 中缺国家的订单行 -->
-    <select id="selectAsinCountries" resultType="java.util.LinkedHashMap">
-        SELECT `asin`, `country_name`
+    <!-- 账号末位字母 → 中文国家名（取自基本信息表 country / country_name 列） -->
+    <select id="selectCountryLetters" resultType="java.util.LinkedHashMap">
+        SELECT `country`, `country_name`
         FROM `amazon_data`
-        WHERE `asin` IS NOT NULL AND TRIM(`asin`) &lt;&gt; ''
+        WHERE `country` IS NOT NULL AND TRIM(`country`) &lt;&gt; ''
           AND `country_name` IS NOT NULL AND TRIM(`country_name`) &lt;&gt; ''
-        ORDER BY `status` = 1 DESC, `id` DESC
+        GROUP BY `country`, `country_name`
+        ORDER BY MAX(`status` = 1) DESC, `country`
     </select>
 
     <delete id="deleteScope">

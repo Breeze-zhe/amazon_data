@@ -25,12 +25,12 @@ import java.util.Map;
  *
  * <p>只读取以下列，其余列一律忽略（导出文件常有 140+ 列）：</p>
  * <ul>
- *   <li>账号、ASIN、下单时间、sku数量、平台状态、产品总金额(元)，以及可选的「国家」</li>
+ *   <li>必填：账号、ASIN、下单时间、包裹数量、sku数量、平台状态；可选：国家、产品总金额(元)</li>
  * </ul>
  *
  * <p>逐条入库规则：</p>
  * <ol>
- *   <li>包裹数量固定记为 1，不读取原列（一个 ASIN 记一单）；</li>
+ *   <li>国家由账号最后一个字母确定（与基本信息表 country 列对应），再以 ASIN + 国家中文名关联基本信息表；</li>
  *   <li>下单时间只取日期部分，丢弃时分秒；</li>
  *   <li>ASIN 单元格含逗号时按逗号拆开，拆出几个就生成几条记录；</li>
  *   <li>sku数量同样按逗号拆开，与 ASIN 按下标一一对应；缺位按 1 处理。</li>
@@ -48,8 +48,8 @@ public class OrderExcelParser {
      */
     private static final Map<String, String> HEADER_ALIASES = new LinkedHashMap<>();
 
-    /** 缺失时不影响导入的列。 */
-    private static final List<String> OPTIONAL_FIELDS = List.of("country", "sku_count", "total_amount_cny");
+    /** 缺失时不影响导入的列；其余均为必填列。 */
+    private static final List<String> OPTIONAL_FIELDS = List.of("country", "total_amount_cny");
 
     private static final Map<String, Integer> LIMITS = new LinkedHashMap<>();
 
@@ -57,13 +57,11 @@ public class OrderExcelParser {
 
     private static final BigDecimal UINT_MAX = new BigDecimal("4294967295");
 
-    /** 包裹数量固定值。 */
-    private static final long DEFAULT_PACKAGE_COUNT = 1L;
-
     static {
         HEADERS.put("账号", "account");
         HEADERS.put("ASIN", "asin");
         HEADERS.put("下单时间", "order_day");
+        HEADERS.put("包裹数量", "package_count");
         HEADERS.put("sku数量", "sku_count");
         HEADERS.put("平台订单状态", "order_status");
         HEADERS.put("产品总金额(元)", "total_amount_cny");
@@ -90,10 +88,10 @@ public class OrderExcelParser {
     /**
      * 解析首个工作表。
      *
-     * @param asinCountries ASIN → 中文国家名。文件里没填国家时按 ASIN 反查产品主表补齐，
-     *                      保证 asin_country 能和 amazon_data 关联上。
+     * @param countryByLetter 账号末位字母 → 中文国家名（来自基本信息表 country / country_name 列）。
+     *                        国家优先按账号末位字母确定，无法识别时才兜底读取文件「国家」列。
      */
-    public List<Map<String, Object>> parse(Workbook workbook, Map<String, String> asinCountries) {
+    public List<Map<String, Object>> parse(Workbook workbook, Map<String, String> countryByLetter) {
         Sheet sheet = workbook.getSheetAt(0);
         List<String> headers = ExcelSupport.readHeaders(sheet);
         Map<String, Integer> lookup = new LinkedHashMap<>();
@@ -132,7 +130,7 @@ public class OrderExcelParser {
                 continue;
             }
             try {
-                records.addAll(parseRow(row, mapping, workbook, asinCountries));
+                records.addAll(parseRow(row, mapping, workbook, countryByLetter));
             } catch (BizException ex) {
                 throw BizException.badRequest("Excel 第 " + (rowIndex + 1) + " 行：" + ex.getMessage());
             }
@@ -147,7 +145,7 @@ public class OrderExcelParser {
      * 解析一行；ASIN 含逗号时拆成多条。
      */
     private List<Map<String, Object>> parseRow(Row row, Map<String, Integer> mapping, Workbook workbook,
-                                               Map<String, String> asinCountries) {
+                                               Map<String, String> countryByLetter) {
         Map<String, Object> raw = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> entry : mapping.entrySet()) {
             raw.put(entry.getKey(), row.getCell(entry.getValue()));
@@ -184,19 +182,24 @@ public class OrderExcelParser {
             }
         }
 
+        String skuText = text(raw.get("sku_count"));
+        if (skuText.isEmpty()) {
+            throw BizException.badRequest("sku数量不能为空");
+        }
         // sku数量 同样按逗号拆开，与 ASIN 一一对应；段数不足按 1 兜底
-        List<Long> skuCounts = splitSkuCounts(text(raw.get("sku_count")), asins.size());
+        List<Long> skuCounts = splitSkuCounts(skuText, asins.size());
 
+        long packageCount = parseRequiredUnsigned(raw.get("package_count"), "包裹数量");
         LocalDate orderDay = parseOrderDay(raw.get("order_day"), workbook);
         BigDecimal amount = parseAmountOrZero(raw.get("total_amount_cny"));
 
-        // 国家优先取文件里的值，没有则按 ASIN 反查产品主表
-        String country = CountryNames.toChinese(text(raw.get("country")));
+        // 国家由账号最后一个字母确定（对应基本信息表 country 列）；末位字母无法识别时兜底取文件「国家」列
+        String country = countryFromAccount(account, countryByLetter);
         if (country.isEmpty()) {
-            country = asinCountries.getOrDefault(asins.get(0), "");
+            country = CountryNames.toChinese(text(raw.get("country")));
         }
         if (country.isEmpty()) {
-            throw BizException.badRequest("国家为空，且 ASIN " + asins.get(0) + " 在基本信息里查不到所属国家");
+            throw BizException.badRequest("账号 " + account + " 的末位字母无法匹配国家，且文件「国家」列为空");
         }
         if (country.length() > LIMITS.get("country")) {
             throw BizException.badRequest("国家超过 " + LIMITS.get("country") + " 字符");
@@ -212,7 +215,7 @@ public class OrderExcelParser {
             record.put("asin_country", asin + country);
             record.put("asin_site", asin + account);
             record.put("order_day", orderDay);
-            record.put("package_count", DEFAULT_PACKAGE_COUNT);
+            record.put("package_count", packageCount);
             record.put("sku_count", skuCounts.get(i));
             record.put("order_status", orderStatus);
             record.put("total_amount_cny", amount);
@@ -246,6 +249,23 @@ public class OrderExcelParser {
             }
         }
         return result;
+    }
+
+    /** 必填非负整数：空值/负数/小数/超范围直接报错。 */
+    private long parseRequiredUnsigned(Object cellValue, String fieldName) {
+        String value = text(cellValue).replace(",", "");
+        if (value.isEmpty()) {
+            throw BizException.badRequest(fieldName + "不能为空");
+        }
+        try {
+            BigDecimal number = new BigDecimal(value).stripTrailingZeros();
+            if (number.signum() < 0 || number.scale() > 0 || number.compareTo(UINT_MAX) > 0) {
+                throw BizException.badRequest(fieldName + "须为 0 ~ " + UINT_MAX + " 的整数：" + value);
+            }
+            return number.longValue();
+        } catch (NumberFormatException ex) {
+            throw BizException.badRequest(fieldName + "须为整数：" + value);
+        }
     }
 
     private Long parseCountOrOne(String value) {
@@ -337,6 +357,18 @@ public class OrderExcelParser {
             throw BizException.badRequest("下单时间超出数据库日期范围");
         }
         return date;
+    }
+
+    /** 按账号最后一个字母匹配基本信息表里的中文国家名。 */
+    private String countryFromAccount(String account, Map<String, String> countryByLetter) {
+        if (account.isEmpty() || countryByLetter == null || countryByLetter.isEmpty()) {
+            return "";
+        }
+        char last = Character.toUpperCase(account.charAt(account.length() - 1));
+        if (!Character.isLetter(last)) {
+            return "";
+        }
+        return countryByLetter.getOrDefault(String.valueOf(last), "");
     }
 
     private String headerKey(String value) {
