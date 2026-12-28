@@ -248,6 +248,11 @@ export interface OrderImportStats {
   input_rows: number
   inserted_rows: number
   replaced_rows: number
+  /** 因无法匹配而跳过不导入的总条数 */
+  skipped_rows: number
+  /** 其中账号末位字母无法匹配国家且文件国家列为空的行数 */
+  skipped_country_rows: number
+  /** 其中 ASIN + 国家在基本信息表匹配不到的条数 */
   unmatched_rows: number
   scope_count: number
   date_start: string

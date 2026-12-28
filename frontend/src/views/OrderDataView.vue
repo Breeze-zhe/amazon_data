@@ -149,7 +149,7 @@ async function onFileChange(event: Event) {
   try {
     const result = await importOrderExcel(file)
     const stats = result.stats
-    importMessage.value = `导入完成：读取 ${stats.input_rows} 条订单，合并写入 ${stats.inserted_rows} 条，替换旧记录 ${stats.replaced_rows} 条，未匹配商品 ${stats.unmatched_rows} 条订单（已保存）；日期 ${stats.date_start} 至 ${stats.date_end}。`
+    importMessage.value = `导入完成：读取 ${stats.input_rows} 条订单，导入 ${stats.inserted_rows} 条，替换旧记录 ${stats.replaced_rows} 条，跳过无法匹配 ${stats.skipped_rows} 条（国家无法识别 ${stats.skipped_country_rows} 条、基本信息表未匹配 ${stats.unmatched_rows} 条）；日期 ${stats.date_start} 至 ${stats.date_end}。`
     // 订单已更新：清空产品帕累托与周度环比缓存，下次进入数据概览重新请求并缓存
     clearParetoCache()
     clearWeekRatioCache()

@@ -361,9 +361,9 @@ public class OrderServiceImpl implements OrderService {
         }
         try (Workbook workbook = ExcelSupport.open(file.getInputStream())) {
             // 国家按账号末位字母确定（映射来自基本信息表 country → country_name），再按 ASIN + 国家关联订单
-            List<Map<String, Object>> records = parser.parse(workbook, countryByLetterLookup());
+            OrderExcelParser.ParseOutcome outcome = parser.parse(workbook, countryByLetterLookup());
             // 逐条入库：不做分组聚合，保留每条订单的原始状态与数量，查询时再按 ASIN+日期汇总
-            OrderImportResult result = new OrderImportResult(replaceOrders(records));
+            OrderImportResult result = new OrderImportResult(replaceOrders(outcome.records(), outcome.skippedCountryRows()));
             // 订单更新后清空产品帕累托缓存，下次请求重新计算再缓存
             paretoCache.clear();
             // 订单更新后重算当周周环比增长/下降前十结果表，保证概览读取到最新数据
@@ -399,16 +399,29 @@ public class OrderServiceImpl implements OrderService {
      * <p>记录已是逐条粒度，直接批量插入；表上不再有唯一键约束，
      * 幂等性完全依赖「先按范围删除再插入」。</p>
      */
-    private Map<String, Object> replaceOrders(List<Map<String, Object>> records) {
+    private Map<String, Object> replaceOrders(List<Map<String, Object>> records, int skippedCountryRows) {
         String lockName = properties.orderImportLock();
         Integer acquired = mapper.acquireLock(lockName, 10);
         if (acquired == null || acquired != 1) {
             throw BizException.conflict("另一个订单导入正在进行，请稍后重试");
         }
         try {
+            // 只导入能在基本信息表按 ASIN + 国家匹配到的记录，匹配不到的直接跳过
             Set<String> known = new LinkedHashSet<>(mapper.selectKnownAsinCountries());
-            Set<String> scopes = new TreeSet<>();
+            List<Map<String, Object>> matched = new ArrayList<>();
+            int unmatched = 0;
             for (Map<String, Object> record : records) {
+                if (known.contains(RowValues.text(record.get("asin_country")))) {
+                    matched.add(record);
+                } else {
+                    unmatched++;
+                }
+            }
+            if (matched.isEmpty()) {
+                throw BizException.badRequest("文件中的订单均无法匹配基本信息表，未导入任何数据");
+            }
+            Set<String> scopes = new TreeSet<>();
+            for (Map<String, Object> record : matched) {
                 scopes.add(RowValues.text(record.get("account")) + "|" + record.get("order_day"));
             }
             int replaced = 0;
@@ -416,21 +429,20 @@ public class OrderServiceImpl implements OrderService {
                 String[] parts = scope.split("\\|", 2);
                 replaced += mapper.deleteScope(parts[0], LocalDate.parse(parts[1]));
             }
-            DynamicSql.insertRows(jdbcTemplate, "amz_order_asin_day", records);
+            DynamicSql.insertRows(jdbcTemplate, "amz_order_asin_day", matched);
 
-            List<LocalDate> days = records.stream()
+            List<LocalDate> days = matched.stream()
                     .map(record -> (LocalDate) record.get("order_day"))
                     .toList();
-            long unmatched = records.stream()
-                    .filter(record -> !known.contains(RowValues.text(record.get("asin_country"))))
-                    .count();
             LocalDate minDay = days.stream().min(LocalDate::compareTo).orElseThrow();
             LocalDate maxDay = days.stream().max(LocalDate::compareTo).orElseThrow();
 
             Map<String, Object> stats = new LinkedHashMap<>();
-            stats.put("input_rows", records.size());
-            stats.put("inserted_rows", records.size());
+            stats.put("input_rows", records.size() + skippedCountryRows);
+            stats.put("inserted_rows", matched.size());
             stats.put("replaced_rows", replaced);
+            stats.put("skipped_rows", skippedCountryRows + unmatched);
+            stats.put("skipped_country_rows", skippedCountryRows);
             stats.put("unmatched_rows", unmatched);
             stats.put("scope_count", scopes.size());
             stats.put("date_start", minDay.toString());

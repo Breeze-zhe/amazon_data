@@ -30,7 +30,8 @@ import java.util.Map;
  *
  * <p>逐条入库规则：</p>
  * <ol>
- *   <li>国家由账号最后一个字母确定（与基本信息表 country 列对应），再以 ASIN + 国家中文名关联基本信息表；</li>
+ *   <li>国家由账号最后一个字母确定（与基本信息表 country 列对应），再以 ASIN + 国家中文名关联基本信息表；
+ *       末位字母无法匹配国家、且文件「国家」列也无法识别时，跳过该行不导入；</li>
  *   <li>下单时间只取日期部分，丢弃时分秒；</li>
  *   <li>ASIN 单元格含逗号时按逗号拆开，拆出几个就生成几条记录；</li>
  *   <li>sku数量同样按逗号拆开，与 ASIN 按下标一一对应；缺位按 1 处理。</li>
@@ -38,6 +39,10 @@ import java.util.Map;
  */
 @Component
 public class OrderExcelParser {
+
+    /** 解析结果：可继续入库的记录 + 因国家无法匹配而跳过的行数。 */
+    public record ParseOutcome(List<Map<String, Object>> records, int skippedCountryRows) {
+    }
 
     /** Excel 表头 → 数据库字段 */
     private static final Map<String, String> HEADERS = new LinkedHashMap<>();
@@ -82,16 +87,17 @@ public class OrderExcelParser {
 
     /** 解析首个工作表。 */
     public List<Map<String, Object>> parse(Workbook workbook) {
-        return parse(workbook, Map.of());
+        return parse(workbook, Map.of()).records();
     }
 
     /**
      * 解析首个工作表。
      *
      * @param countryByLetter 账号末位字母 → 中文国家名（来自基本信息表 country / country_name 列）。
-     *                        国家优先按账号末位字母确定，无法识别时才兜底读取文件「国家」列。
+     *                        国家优先按账号末位字母确定，无法识别时才兜底读取文件「国家」列；
+     *                        仍无法匹配的行直接跳过，不导入。
      */
-    public List<Map<String, Object>> parse(Workbook workbook, Map<String, String> countryByLetter) {
+    public ParseOutcome parse(Workbook workbook, Map<String, String> countryByLetter) {
         Sheet sheet = workbook.getSheetAt(0);
         List<String> headers = ExcelSupport.readHeaders(sheet);
         Map<String, Integer> lookup = new LinkedHashMap<>();
@@ -124,13 +130,19 @@ public class OrderExcelParser {
         }
 
         List<Map<String, Object>> records = new ArrayList<>();
+        int skippedCountryRows = 0;
         for (int rowIndex = sheet.getFirstRowNum() + 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
             Row row = sheet.getRow(rowIndex);
             if (ExcelSupport.isEmptyRow(row)) {
                 continue;
             }
             try {
-                records.addAll(parseRow(row, mapping, workbook, countryByLetter));
+                List<Map<String, Object>> parsed = parseRow(row, mapping, workbook, countryByLetter);
+                if (parsed.isEmpty()) {
+                    skippedCountryRows++;
+                } else {
+                    records.addAll(parsed);
+                }
             } catch (BizException ex) {
                 throw BizException.badRequest("Excel 第 " + (rowIndex + 1) + " 行：" + ex.getMessage());
             }
@@ -138,7 +150,7 @@ public class OrderExcelParser {
         if (records.isEmpty()) {
             throw BizException.badRequest("文件没有可导入的数据");
         }
-        return records;
+        return new ParseOutcome(records, skippedCountryRows);
     }
 
     /**
@@ -198,8 +210,9 @@ public class OrderExcelParser {
         if (country.isEmpty()) {
             country = CountryNames.toChinese(text(raw.get("country")));
         }
+        // 无法匹配国家：跳过该行，不导入
         if (country.isEmpty()) {
-            throw BizException.badRequest("账号 " + account + " 的末位字母无法匹配国家，且文件「国家」列为空");
+            return List.of();
         }
         if (country.length() > LIMITS.get("country")) {
             throw BizException.badRequest("国家超过 " + LIMITS.get("country") + " 字符");
